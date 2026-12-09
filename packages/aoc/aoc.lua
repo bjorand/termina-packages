@@ -6,7 +6,7 @@
 -- "share on" serves the whole filesystem to the network.
 --   aoc get [day] [year]         download the input, create solve.lua
 --   aoc read [day] [year]        show the puzzle (part 2 once part 1 is solved)
---   aoc status [year]            the year's calendar in color, with your stars
+--   aoc status [year]            your stars, day by day, in a table
 --   aoc run [day] [year]         run solve.lua on lua64 (64-bit integers)
 --   aoc submit <day> <1|2> <answer> [year]
 -- Day and year default to today's puzzle in December, and to the last one
@@ -354,7 +354,19 @@ local function cmdRead(d, y)
   os.execute("less " .. file)
 end
 
--- The year's calendar, as the site draws it: in color, with your stars.
+-- What happened on a day here: input fetched, answers tried and how many
+-- were wrong, from the files of /aoc/<year>/dayNN/.
+local function localState(year, day)
+  local dir = dayDir(year, day)
+  local tried, wrong = 0, 0
+  for line in (readFile(dir .. "/answers.txt") or ""):gmatch("[^\n]+") do
+    tried = tried + 1
+    if line:find(" wrong") then wrong = wrong + 1 end
+  end
+  return exists(dir .. "/input.txt"), tried, wrong
+end
+
+-- The year at a glance: one line per day, with your stars.
 local function cmdStatus(y)
   local year = tonumber(y)
   if y and not year then fail("not a year: " .. y) end
@@ -369,16 +381,34 @@ local function cmdStatus(y)
   if code == 404 then fail(year .. " has no calendar yet") end
   if code ~= 200 then fail("HTTP " .. code) end
   local calendar = require "aoc.calendar"
-  local art = calendar.render(body)
-  if not art then fail("no calendar found on the page of " .. year) end
-  local name, stars = calendar.user(body)
+  local days, last = calendar.days(body)
+  if last == 0 then fail("no calendar found on the page of " .. year) end
+  local name, total = calendar.user(body)
+
+  local YELLOW, GRAY, RESET = "\27[93m", "\27[90m", "\27[0m"
+  local stars = 0
+  for _, n in pairs(days) do stars = stars + n end
   if name then
-    print(string.format("Advent of Code %d - %s, %d stars in all", year, name, stars))
+    print(string.format("Advent of Code %d: %s%d/%d stars%s  (%s, %d in all)",
+                        year, YELLOW, stars, 2 * last, RESET, name, total))
   else
-    print(string.format("Advent of Code %d - not logged in: aoc login", year))
+    print(string.format("Advent of Code %d: not logged in (aoc login)", year))
   end
   print()
-  io.write(art, "\n")
+  print("Day  Stars  Input  Answers")
+  for day = 1, last do
+    local n = days[day]
+    local input, tried, wrong = localState(year, day)
+    local starCol
+    if not n then starCol = GRAY .. "locked" .. RESET
+    elseif n == 0 then starCol = GRAY .. "--    " .. RESET
+    else starCol = YELLOW .. string.rep("*", n) .. string.rep(" ", 6 - n) .. RESET end
+    local answers = ""
+    if tried > 0 then
+      answers = tried .. " sent" .. (wrong > 0 and string.format(", %d wrong", wrong) or "")
+    end
+    print(string.format("%3d  %s %-5s  %s", day, starCol, input and "yes" or (n and "-" or ""), answers))
+  end
 end
 
 local function cmdRun(d, y)
@@ -444,7 +474,7 @@ aoc: Advent of Code from the prompt
   aoc whoami                  who you are logged in as
   aoc get [day] [year]        download the input, create solve.lua
   aoc read [day] [year]       read the puzzle (part 2 once part 1 is solved)
-  aoc status [year]           the year's calendar, with your stars
+  aoc status [year]           your stars, day by day
   aoc run [day] [year]        run solve.lua on lua64 (64-bit integers)
   aoc submit <day> <1|2> <answer> [year]
 Files: /aoc/<year>/dayNN/ (input.txt, solve.lua, puzzle.txt, answers.txt)

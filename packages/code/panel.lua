@@ -72,6 +72,7 @@ local function ensureVt(r, keep)
     p.vt = vt.open(w, h, function() if M.redraw then M.redraw() end end)
     p.vt:write(host.vt and "\27[90mCommands run here; !command runs it full screen. Ctrl+C stops one.\27[0m\n"
       or "Commands run here until they end, without the keyboard; !command runs one full screen.\n")
+    if p.phead ~= "" then p.vt:write(p.phead .. "\27[0m") end
   elseif r.h >= 3 and not keep then
     local cw, ch = p.vt:size()
     if cw ~= w or ch ~= h then p.vt:resize(w, h) end
@@ -79,9 +80,91 @@ local function ensureVt(r, keep)
   return p.vt
 end
 
-local function prompt()
-  local d = p.cwd == "/" and "/" or p.cwd:match("[^/]*$")
-  return d .. "$ "
+-- The prompt: on the console (TERMINA 9.5.0), the shell's PS1, as in the
+-- consoles; elsewhere "dir$ " in green. Its lines but the last go into the
+-- terminal when a new prompt comes (newPrompt); the last one is the input
+-- line. Computed once per prompt: $(...) and \g read files.
+local shellPrompt = proc ~= nil and proc.prompt ~= nil
+p.status, p.ms = 0, 0   -- the last command, for \? \k and their groups
+
+local function makePrompt()
+  local text
+  if shellPrompt then
+    text = proc.prompt(p.cwd, p.status, p.ms)
+  else
+    local d = p.cwd == "/" and "/" or p.cwd:match("[^/]*$")
+    text = "\27[92m" .. d .. "$ \27[0m"
+  end
+  local head, last = text:match("^(.*\n)([^\n]*)$")
+  p.phead, p.plast = head or "", last or text
+end
+makePrompt()
+
+-- The last line of the prompt, its colors as attributes (one per byte, for
+-- term.putattr): the SGR codes of 16 colors (and 256 colors 0-15); the others
+-- escape sequences are left out. Returns the text and the attributes.
+local ANSI = {[0] = 0, 4, 2, 6, 1, 5, 3, 7}   -- ANSI color -> CGA color
+local function color256(n)
+  if n < 8 then return ANSI[n] elseif n < 16 then return ANSI[n - 8] + 8 end
+end
+local function promptCells(s)
+  local fg, bg, bold, rev = ui.TEXT & 15, ui.TEXT >> 4, false, false
+  local text, attrs = {}, {}
+  local i = 1
+  while i <= #s do
+    local seq, final, nxt = s:match("^\27%[([%d;?]*)(%a)()", i)
+    if seq then
+      if final == "m" then
+        local n = {}
+        for v in (seq .. ";"):gmatch("(%d*);") do n[#n + 1] = tonumber(v) or 0 end
+        local k = 1
+        while k <= #n do
+          local c = n[k]
+          if c == 0 then fg, bg, bold, rev = ui.TEXT & 15, ui.TEXT >> 4, false, false
+          elseif c == 1 then bold = true
+          elseif c == 22 then bold = false
+          elseif c == 7 then rev = true
+          elseif c == 27 then rev = false
+          elseif c >= 30 and c <= 37 then fg = ANSI[c - 30]
+          elseif c >= 90 and c <= 97 then fg = ANSI[c - 90] + 8
+          elseif c >= 40 and c <= 47 then bg = ANSI[c - 40]
+          elseif c >= 100 and c <= 107 then bg = ANSI[c - 100] + 8
+          elseif c == 39 then fg = ui.TEXT & 15
+          elseif c == 49 then bg = ui.TEXT >> 4
+          elseif (c == 38 or c == 48) and n[k + 1] == 5 then
+            local col = color256(n[k + 2] or 0)
+            if col then if c == 38 then fg = col else bg = col end end
+            k = k + 2
+          end
+          k = k + 1
+        end
+      end
+      i = nxt
+    elseif s:byte(i) == 27 then
+      i = i + 1
+    else
+      local ch = s:match("^[%z\1-\127\194-\244][\128-\191]*", i)
+      local f, b = fg, bg
+      if bold and f < 8 then f = f + 8 end
+      if rev then f, b = b, f end
+      text[#text + 1] = ch
+      attrs[#attrs + 1] = string.rep(string.char((b & 15) << 4 | f), #ch)
+      i = i + #ch
+    end
+  end
+  return table.concat(text), table.concat(attrs)
+end
+
+-- The prompt line and the command, as echoed in the terminal.
+local function echo(v, line)
+  v:write(p.plast .. "\27[0m" .. line .. "\n")
+end
+
+-- A new prompt after a command, cd, Ctrl+C...: its first lines go into the
+-- terminal.
+local function newPrompt(v)
+  makePrompt()
+  if p.phead ~= "" then v:write(p.phead .. "\27[0m") end
 end
 
 local function resolve(dir)
@@ -101,8 +184,8 @@ function M.run(line, r, cwd)
   local v = ensureVt(r)
   p.tab = "TERMINAL"
   v:scroll(false)
-  v:write("\27[92m" .. prompt() .. "\27[0m" .. line .. "\n")
-  if line:match("^%s*$") then return end
+  echo(v, line)
+  if line:match("^%s*$") then return newPrompt(v) end
   if shared then
     proc.addhistory(line)
   elseif #p.history == 0 or p.history[#p.history] ~= line then
@@ -113,20 +196,26 @@ function M.run(line, r, cwd)
   local cmd, arg = line:match("^%s*(%S+)%s*(.-)%s*$")
   if cmd == "cd" then
     local d = resolve(arg ~= "" and arg or "/")
-    if fs.isdir(d) then p.cwd = d else v:write("cd: no such directory: " .. arg .. "\n") end
-    return
+    if fs.isdir(d) then p.cwd, p.status = d, 0
+    else v:write("cd: no such directory: " .. arg .. "\n") p.status = 1 end
+    p.ms = 0
+    return newPrompt(v)
   elseif cmd == "clear" then
     v:clear()
-    return
+    p.status, p.ms = 0, 0
+    return newPrompt(v)
   elseif line:match("^%s*!") then
+    p.status, p.ms = 0, 0
+    newPrompt(v)
     return {fullscreen = line:match("^%s*!%s*(.*)$")}
   end
   local pid, err = v:spawn(line, cwd or p.cwd)
   if not pid then
     v:write("\27[91m" .. err .. "\27[0m\n")
-    return
+    p.status, p.ms = 127, 0
+    return newPrompt(v)
   end
-  p.job, p.jobState = line, "running"
+  p.job, p.jobState, p.started = line, "running", host.sys.millis()
 end
 
 function M.busy()
@@ -150,8 +239,11 @@ function M.tick()
   if p.job then
     local st, code = v:job()
     if st == "done" then
-      if code ~= 0 then v:write("\27[90m[exit " .. code .. "]\27[0m\n") end
+      -- the shell's prompt shows a failure itself (\? in PS1)
+      if code ~= 0 and not shellPrompt then v:write("\27[90m[exit " .. code .. "]\27[0m\n") end
       p.job, p.jobState = nil, nil
+      p.status, p.ms = code or 0, host.sys.millis() - (p.started or 0)
+      newPrompt(v)
       changed = true
       M.onJobDone = true
     elseif st == "stopped" then
@@ -241,7 +333,9 @@ local function complete(v)
         local names = {}
         for _, m in ipairs(list) do names[#names + 1] = m.shown end
         v:scroll(false)
-        v:write("\27[92m" .. prompt() .. "\27[0m" .. p.input .. "\n" .. table.concat(names, "  ") .. "\n")
+        echo(v, p.input)
+        v:write(table.concat(names, "  ") .. "\n")
+        if p.phead ~= "" then v:write(p.phead .. "\27[0m") end
       end
       lastTab.t, lastTab.input = now, p.input
       return
@@ -266,14 +360,20 @@ local function termKey(e, r)
   if e.ctrl and k == "c" then
     if p.job then v:kill("INT")
     else
-      v:write("\27[92m" .. prompt() .. "\27[0m" .. p.input .. "^C\n")
+      echo(v, p.input .. "^C")
       p.input, p.pos = "", 0
+      p.status, p.ms = 130, 0
+      newPrompt(v)
     end
     return true
   end
   if k == "pgup" then v:scroll(math.max(1, select(2, v:size()) - 1)) return true end
   if k == "pgdn" then v:scroll(-math.max(1, select(2, v:size()) - 1)) return true end
-  if e.ctrl and k == "l" then v:clear() return true end
+  if e.ctrl and k == "l" then
+    v:clear()
+    if not p.job and p.phead ~= "" then v:write(p.phead .. "\27[0m") end
+    return true
+  end
   if p.job then return k ~= "esc" and not e.ctrl and not k:match("^f%d") end
   local s, n = p.input, ui.len(p.input)
   if k == "enter" then
@@ -410,13 +510,14 @@ function M.draw(r, focused, root, resizing)
       ui.put(r.x, iy, "  " .. p.job, ui.DIM, r.w)
       if focused then term.showcursor(false) end
     else
-      local pr = prompt()
-      local width = r.w - #pr
+      local pr, attrs = promptCells(p.plast)
+      local pw = math.min(ui.len(pr), r.w - 8)
+      local width = r.w - pw
       local start = math.max(0, p.pos - width + 1)
-      ui.put(r.x, iy, pr, 0x0A)
-      ui.put(r.x + #pr, iy, ui.sub(p.input, start + 1, start + width), ui.TEXT, width)
+      if pw > 0 then term.putattr(r.x, iy, pr, attrs, pw) end
+      ui.put(r.x + pw, iy, ui.sub(p.input, start + 1, start + width), ui.TEXT, width)
       if focused then
-        term.cursor(r.x + #pr + p.pos - start, iy)
+        term.cursor(r.x + pw + p.pos - start, iy)
         term.showcursor(true)
       end
     end

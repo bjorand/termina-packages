@@ -3,6 +3,7 @@
 --   aoc logout                   forget it
 --   aoc get [day] [year]         download the input, create solve.lua
 --   aoc read [day] [year]        show the puzzle (part 2 once part 1 is solved)
+--   aoc status [year]            the year's calendar in color, with your stars
 --   aoc run [day] [year]         run solve.lua on lua64 (64-bit integers)
 --   aoc submit <day> <1|2> <answer> [year]
 -- Day and year default to today's puzzle in December, and to the last one
@@ -337,6 +338,33 @@ local function cmdRead(d, y)
   os.execute("less " .. file)
 end
 
+-- The year's calendar, as the site draws it: in color, with your stars.
+local function cmdStatus(y)
+  local year = tonumber(y)
+  if y and not year then fail("not a year: " .. y) end
+  if not year then
+    local ty, tm = today()
+    local ly = (store.get(LAST) or ""):match("^(%d+) ")
+    year = (tm == 12 and ty) or tonumber(ly) or (ty and ty - 1)
+    if not year then fail("which year? aoc status <year>") end
+  end
+  local s = store.get(KEY)
+  local code, body = request("/" .. year, nil, s ~= "" and s or false)
+  if code == 404 then fail(year .. " has no calendar yet") end
+  if code ~= 200 then fail("HTTP " .. code) end
+  local calendar = require "aoc.calendar"
+  local art = calendar.render(body)
+  if not art then fail("no calendar found on the page of " .. year) end
+  local name, stars = calendar.user(body)
+  if name then
+    print(string.format("Advent of Code %d - %s, %d stars in all", year, name, stars))
+  else
+    print(string.format("Advent of Code %d - not logged in: aoc login", year))
+  end
+  print()
+  io.write(art, "\n")
+end
+
 local function cmdRun(d, y)
   local year, day = pick(d, y)
   local dir = dayDir(year, day)
@@ -399,6 +427,7 @@ aoc: Advent of Code from the prompt
   aoc logout                  forget it
   aoc get [day] [year]        download the input, create solve.lua
   aoc read [day] [year]       read the puzzle (part 2 once part 1 is solved)
+  aoc status [year]           the year's calendar, with your stars
   aoc run [day] [year]        run solve.lua on lua64 (64-bit integers)
   aoc submit <day> <1|2> <answer> [year]
 Files: /aoc/<year>/dayNN/ (input.txt, solve.lua, puzzle.txt, answers.txt)
@@ -415,6 +444,7 @@ if cmd == "login" then cmdLogin(arg[2])
 elseif cmd == "logout" then cmdLogout()
 elseif cmd == "get" then cmdGet(arg[2], arg[3])
 elseif cmd == "read" then cmdRead(arg[2], arg[3])
+elseif cmd == "status" then cmdStatus(arg[2])
 elseif cmd == "run" then cmdRun(arg[2], arg[3])
 elseif cmd == "submit" then cmdSubmit(arg[2], arg[3], arg[4], arg[5])
 else

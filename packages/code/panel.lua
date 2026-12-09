@@ -30,6 +30,17 @@ M.state = p
 
 local MAX_HISTORY = 50
 
+-- On the console (TERMINA 9.4.0), the terminal shares the shell's history:
+-- the lines typed at the prompt come up here, and the other way round.
+local proc = termina and termina.proc
+local shared = proc ~= nil and proc.history ~= nil and proc.addhistory ~= nil
+
+local function loadHistory()
+  if shared then p.history = proc.history() end
+  p.hpos = #p.history + 1
+end
+loadHistory()
+
 function M.setCwd(dir)
   p.cwd = dir
 end
@@ -92,11 +103,13 @@ function M.run(line, r, cwd)
   v:scroll(false)
   v:write("\27[92m" .. prompt() .. "\27[0m" .. line .. "\n")
   if line:match("^%s*$") then return end
-  if #p.history == 0 or p.history[#p.history] ~= line then
+  if shared then
+    proc.addhistory(line)
+  elseif #p.history == 0 or p.history[#p.history] ~= line then
     p.history[#p.history + 1] = line
     if #p.history > MAX_HISTORY then table.remove(p.history, 1) end
   end
-  p.hpos = #p.history + 1
+  loadHistory()
   local cmd, arg = line:match("^%s*(%S+)%s*(.-)%s*$")
   if cmd == "cd" then
     local d = resolve(arg ~= "" and arg or "/")
@@ -275,7 +288,10 @@ local function termKey(e, r)
   elseif k == "right" then p.pos = math.min(n, p.pos + 1)
   elseif k == "home" then p.pos = 0
   elseif k == "end" then p.pos = n
-  elseif k == "up" and p.hpos > 1 then
+  elseif k == "up" and (p.hpos > 1 or p.hpos > #p.history) then
+    -- Browsing starts from the newest lines, typed on any console.
+    if p.hpos > #p.history then loadHistory() end
+    if p.hpos <= 1 then return true end
     p.hpos = p.hpos - 1
     p.input = p.history[p.hpos]
     p.pos = ui.len(p.input)

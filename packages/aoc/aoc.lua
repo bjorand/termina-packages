@@ -1,6 +1,9 @@
 -- aoc: Advent of Code from the prompt.
 --   aoc login [cookie | file]    keep the session cookie of adventofcode.com
 --   aoc logout                   forget it
+--   aoc whoami                   who the kept cookie belongs to
+-- The cookie is kept in the settings (termina.store, NVS), not in a file:
+-- "share on" serves the whole filesystem to the network.
 --   aoc get [day] [year]         download the input, create solve.lua
 --   aoc read [day] [year]        show the puzzle (part 2 once part 1 is solved)
 --   aoc status [year]            the year's calendar in color, with your stars
@@ -291,6 +294,19 @@ local function cmdLogin(arg1)
   end
 end
 
+-- Who the kept session cookie belongs to, asked to the site.
+local function cmdWhoami()
+  local s = store.get(KEY)
+  if not s or s == "" then
+    print("Not logged in: aoc login (see aoc help)")
+    os.exit(1)
+  end
+  local _, body = request("/", nil, s)
+  local name, stars = require("aoc.calendar").user(body)
+  if not name then fail("adventofcode.com did not accept the session cookie: aoc login again") end
+  print(string.format("Logged in as %s (%d stars in all).", name, stars))
+end
+
 local function cmdLogout()
   store.set(KEY, "")
   print("Session cookie forgotten.")
@@ -425,6 +441,7 @@ local HELP = [[
 aoc: Advent of Code from the prompt
   aoc login [cookie | file]   keep your adventofcode.com session cookie
   aoc logout                  forget it
+  aoc whoami                  who you are logged in as
   aoc get [day] [year]        download the input, create solve.lua
   aoc read [day] [year]       read the puzzle (part 2 once part 1 is solved)
   aoc status [year]           the year's calendar, with your stars
@@ -442,6 +459,7 @@ TERMINA: "aoc login <value>", or upload it as /aoc/session.txt with
 local cmd = arg[1]
 if cmd == "login" then cmdLogin(arg[2])
 elseif cmd == "logout" then cmdLogout()
+elseif cmd == "whoami" then cmdWhoami()
 elseif cmd == "get" then cmdGet(arg[2], arg[3])
 elseif cmd == "read" then cmdRead(arg[2], arg[3])
 elseif cmd == "status" then cmdStatus(arg[2])

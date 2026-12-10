@@ -351,7 +351,7 @@ local function cmdRead(d, y)
   local width = math.min((term.cols and term.cols() or 80) - 1, 100)
   local file = dir .. "/puzzle.txt"
   writeFile(file, puzzleText(body, width))
-  os.execute("less " .. file)
+  require("aoc.reader").show(body, { year = year, day = day })
 end
 
 -- What happened on a day here: input fetched, answers tried and how many
@@ -473,7 +473,7 @@ aoc: Advent of Code from the prompt
   aoc logout                  forget it
   aoc whoami                  who you are logged in as
   aoc get [day] [year]        download the input, create solve.lua
-  aoc read [day] [year]       read the puzzle (part 2 once part 1 is solved)
+  aoc read [day] [year]       read the puzzle, full screen (q quits)
   aoc status [year]           your stars, day by day
   aoc run [day] [year]        run solve.lua on lua64 (64-bit integers)
   aoc submit <day> <1|2> <answer> [year]

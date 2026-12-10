@@ -6,6 +6,7 @@
 -- "share on" serves the whole filesystem to the network.
 --   aoc get [day] [year]         download the input, create solve.lua
 --   aoc read [day] [year]        show the puzzle (part 2 once part 1 is solved)
+--   aoc test [day] [year]        run solve.lua on the puzzle's example
 --   aoc status [year]            your stars, day by day, in a table
 --   aoc run [day] [year]         run solve.lua on lua64 (64-bit integers)
 --   aoc submit <day> <1|2> <answer> [year]
@@ -234,6 +235,59 @@ local function puzzleText(html, width)
   return table.concat(out, "\n") .. "\n"
 end
 
+-- The example of each part of a day's page: { [1] = {input=, answer=},
+-- [2] = ... }. A part's example is the first <pre><code> block of its
+-- article and its answer the last highlighted <code><em> in it, as the
+-- puzzles usually go. Part 2 often has no block of its own: then it has an
+-- answer and no input, and is tested on the input of part 1.
+local function examples(html)
+  local parts = {}
+  for article in html:gmatch("<article.-</article>") do
+    local ex = {}
+    local pre = article:match("<pre><code>(.-)</code></pre>")
+    if pre then ex.input = entities((pre:gsub("<[^>]*>", ""))) end
+    for a in article:gmatch("<code><em>(.-)</em></code>") do ex.answer = a end
+    for a in article:gmatch("<em><code>(.-)</code></em>") do ex.answer = ex.answer or a end
+    if ex.answer then ex.answer = entities((ex.answer:gsub("<[^>]*>", ""))) end
+    parts[#parts + 1] = ex
+  end
+  return parts
+end
+
+-- Writes the examples of a day's page next to its input, without touching
+-- what is already there (you can fix a wrong guess by editing the files):
+-- example.txt, example2.txt when part 2 has its own, and expected.txt with
+-- one "<part> <answer>" line per part. Returns the number of parts found.
+local function saveExamples(dir, html)
+  local parts = examples(html)
+  local p1, p2 = parts[1], parts[2]
+  if p1 and p1.input and not exists(dir .. "/example.txt") then
+    writeFile(dir .. "/example.txt", p1.input)
+  end
+  if p2 and p2.input and not exists(dir .. "/example2.txt") then
+    writeFile(dir .. "/example2.txt", p2.input)
+  end
+  local expected, changed = {}, false
+  for line in (readFile(dir .. "/expected.txt") or ""):gmatch("[^\n]+") do
+    local part, answer = line:match("^(%d)%s+(.-)%s*$")
+    if part then expected[tonumber(part)] = answer end
+  end
+  for part = 1, 2 do
+    if parts[part] and parts[part].answer and not expected[part] then
+      expected[part] = parts[part].answer
+      changed = true
+    end
+  end
+  if changed then
+    local out = {}
+    for part = 1, 2 do
+      if expected[part] then out[#out + 1] = part .. " " .. expected[part] end
+    end
+    writeFile(dir .. "/expected.txt", table.concat(out, "\n") .. "\n")
+  end
+  return #parts
+end
+
 -- The message of a page answering a submission, as plain text.
 local function articleText(html)
   local a = html:match("<article>(.-)</article>") or html
@@ -243,8 +297,9 @@ end
 -- ------------------------------------------------------------------ commands
 
 local TEMPLATE = [[
--- Advent of Code %d, day %d. Run it with "aoc run %d %d", or
--- "lua64 solve.lua input.txt": lua64 has 64-bit integers.
+-- Advent of Code %d, day %d. Try it on the example with "aoc test %d %d",
+-- then on your input with "aoc run %d %d" (lua64: 64-bit integers).
+-- Keep the "part N:" lines: aoc test reads the answers from them.
 local u = require "aoc.util"
 
 local lines = u.lines(arg[1] or "input.txt")
@@ -332,9 +387,15 @@ local function cmdGet(d, y)
     local n = select(2, body:gsub("\n", ""))
     print(string.format("Input saved: %s (%d lines, %d bytes)", input, n, #body))
   end
+  if not exists(dir .. "/expected.txt") then
+    local code, body = request(string.format("/%d/day/%d", year, day))
+    if code == 200 and saveExamples(dir, body) > 0 and exists(dir .. "/expected.txt") then
+      print("Example saved: " .. dir .. "/example.txt, expected.txt (aoc test)")
+    end
+  end
   local solve = dir .. "/solve.lua"
   if not exists(solve) then
-    writeFile(solve, string.format(TEMPLATE, year, day, day, year))
+    writeFile(solve, string.format(TEMPLATE, year, day, day, year, day, year))
     print("Created " .. solve)
   end
 end
@@ -351,6 +412,7 @@ local function cmdRead(d, y)
   local width = math.min((term.cols and term.cols() or 80) - 1, 100)
   local file = dir .. "/puzzle.txt"
   writeFile(file, puzzleText(body, width))
+  saveExamples(dir, body)
   require("aoc.reader").show(body, { year = year, day = day })
 end
 
@@ -423,6 +485,71 @@ local function cmdRun(d, y)
   end
 end
 
+-- Runs solve.lua on a file -> its output and the answers it printed
+-- ("part 1: <answer>" lines, as the template prints them).
+local function solveOn(dir, input)
+  local p = io.popen(string.format("lua64 %s/solve.lua %s", dir, input))
+  local out = p:read("a")
+  local ok = p:close()
+  local answers = {}
+  for part, value in out:gmatch("part (%d):%s*([^\n]-)%s*\n") do
+    answers[tonumber(part)] = value
+  end
+  return ok, out, answers
+end
+
+-- Runs solve.lua on the example of the puzzle and checks its answers
+-- against expected.txt.
+local function cmdTest(d, y)
+  local year, day = pick(d, y)
+  local dir = dayDir(year, day)
+  if not exists(dir .. "/solve.lua") then fail("no " .. dir .. "/solve.lua: aoc get " .. day .. " " .. year) end
+  if not exists(dir .. "/expected.txt") then
+    -- Made by aoc get or aoc read; fetch the page if neither ran yet.
+    local s = store.get(KEY)
+    local code, body = request(string.format("/%d/day/%d", year, day), nil, s ~= "" and s or false)
+    if code == 200 then saveExamples(dir, body) end
+  end
+  local expected = {}
+  for line in (readFile(dir .. "/expected.txt") or ""):gmatch("[^\n]+") do
+    local part, answer = line:match("^(%d)%s+(.-)%s*$")
+    if part then expected[tonumber(part)] = answer end
+  end
+  if not exists(dir .. "/example.txt") or not next(expected) then
+    fail("no example found on the puzzle page: write " .. dir ..
+         "/example.txt and expected.txt (lines \"1 <answer>\", \"2 <answer>\")")
+  end
+  local GREEN, RED, GRAY, RESET = "\27[92m", "\27[91m", "\27[90m", "\27[0m"
+  local results, failed = {}, false
+  local ok, out, answers = solveOn(dir, dir .. "/example.txt")
+  io.write(out)
+  if not ok then os.exit(1) end
+  results[1], results[2] = answers[1], answers[2]
+  if expected[2] and exists(dir .. "/example2.txt") then
+    print("-- part 2 on example2.txt")
+    ok, out, answers = solveOn(dir, dir .. "/example2.txt")
+    io.write(out)
+    if not ok then os.exit(1) end
+    results[2] = answers[2]
+  end
+  print()
+  for part = 1, 2 do
+    local want, got = expected[part], results[part]
+    if want then
+      if got == nil or got == "nil" then
+        print(string.format("part %d: %snot done%s (expected %s)", part, GRAY, RESET, want))
+      elseif got == want then
+        print(string.format("part %d: %sOK%s  %s", part, GREEN, RESET, got))
+      else
+        failed = true
+        print(string.format("part %d: %sFAIL%s got %s, expected %s", part, RED, RESET, got, want))
+      end
+    end
+  end
+  if failed then os.exit(1) end
+  print(string.format("Now the real input: aoc run %d %d", day, year))
+end
+
 local function cmdSubmit(d, level, answer, y)
   if not d or not level or not answer then fail("usage: aoc submit <day> <1|2> <answer> [year]") end
   if level ~= "1" and level ~= "2" then fail("the part is 1 or 2") end
@@ -474,10 +601,12 @@ aoc: Advent of Code from the prompt
   aoc whoami                  who you are logged in as
   aoc get [day] [year]        download the input, create solve.lua
   aoc read [day] [year]       read the puzzle, full screen (q quits)
+  aoc test [day] [year]       run solve.lua on the example, check its answers
   aoc status [year]           your stars, day by day
   aoc run [day] [year]        run solve.lua on lua64 (64-bit integers)
   aoc submit <day> <1|2> <answer> [year]
-Files: /aoc/<year>/dayNN/ (input.txt, solve.lua, puzzle.txt, answers.txt)
+Files: /aoc/<year>/dayNN/ (input.txt, solve.lua, puzzle.txt, answers.txt,
+example.txt, example2.txt and expected.txt: fix them if the guess is wrong)
 
 Logging in: adventofcode.com signs you in through GitHub, Google or
 Reddit, which TERMINA cannot do. Sign in on a computer, open the browser's
@@ -494,6 +623,7 @@ elseif cmd == "get" then cmdGet(arg[2], arg[3])
 elseif cmd == "read" then cmdRead(arg[2], arg[3])
 elseif cmd == "status" then cmdStatus(arg[2])
 elseif cmd == "run" then cmdRun(arg[2], arg[3])
+elseif cmd == "test" then cmdTest(arg[2], arg[3])
 elseif cmd == "submit" then cmdSubmit(arg[2], arg[3], arg[4], arg[5])
 else
   print(HELP)

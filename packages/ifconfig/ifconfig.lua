@@ -1,15 +1,18 @@
 -- ifconfig: shows the network interfaces, as on Linux.
 --   ifconfig          every interface: wlan0 (Wi-Fi station), or ap0 when
---                     the console runs its own access point
+--                     the console runs its own access point, and eth0 while
+--                     a USB Ethernet adapter is plugged into the USB card
 --   ifconfig -a       also the interfaces that are down
 --   ifconfig wlan0    one interface only
 -- Errors go to stderr with exit status 1.
 -- It reads termina.wifi.status(). TERMINA 9.18.0 and later add the netmask,
 -- gateway, DNS, BSSID and hostname; older firmware shows the rest.
+-- eth0 comes from termina.eth.status(), TERMINA 9.19.0 and later.
 
 local wifi = termina.wifi
+local eth = termina.eth
 
-local USAGE = "usage: ifconfig [-a] [wlan0|ap0]"
+local USAGE = "usage: ifconfig [-a] [wlan0|ap0|eth0]"
 local INDENT = "        "
 
 -- The four bytes of a dotted address, or nil.
@@ -74,6 +77,18 @@ local function accessPoint(s)
     fields("ssid", s.ap, "stations", s.stations))
 end
 
+-- The wired adapter: UP while plugged in, RUNNING once the cable has a link
+-- (Linux's carrier). Its address only with the DHCP lease.
+local function wired(e)
+  local flags = e.speed > 0 and "UP,RUNNING" or "UP"
+  show("eth0", flags,
+    fields("inet", e.ip, "netmask", e.netmask, "broadcast", broadcast(e.ip, e.netmask)),
+    fields("gateway", e.gateway, "dns", e.dns),
+    fields("ether", e.mac and e.mac:lower()),
+    fields("link", e.speed > 0 and (e.speed .. " Mbit/s") or "no cable"),
+    fields("RX packets", e.rx, "TX packets", e.tx, "TX dropped", e.dropped))
+end
+
 local function fail(msg)
   io.stderr:write("ifconfig: " .. msg .. "\n")
   os.exit(1)
@@ -87,7 +102,15 @@ local function main()
     else only = a end
   end
   if not wifi then fail("no termina.wifi on this firmware") end
-  if only and only ~= "wlan0" and only ~= "ap0" then fail("unknown interface " .. only) end
+  if only and only ~= "wlan0" and only ~= "ap0" and only ~= "eth0" then
+    fail("unknown interface " .. only)
+  end
+  if only == "eth0" then
+    local e = eth and eth.status()
+    if not e then fail("eth0: no Ethernet adapter on the USB card") end
+    wired(e)
+    return
+  end
 
   local s = wifi.status()
   local ap = s.mode == "ap"
@@ -102,6 +125,10 @@ local function main()
   if only == "ap0" or (not only and ap) then
     if not ap then fail("ap0 is down (the console is a Wi-Fi station)") end
     accessPoint(s)
+  end
+  if not only then
+    local e = eth and eth.status()
+    if e then wired(e) end
   end
 end
 

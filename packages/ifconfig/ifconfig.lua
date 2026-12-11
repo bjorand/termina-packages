@@ -4,7 +4,7 @@
 --   ifconfig -a       also the interfaces that are down
 --   ifconfig wlan0    one interface only
 -- Errors go to stderr with exit status 1.
--- It reads termina.wifi.status(). TERMINA 9.17.0 and later add the netmask,
+-- It reads termina.wifi.status(). TERMINA 9.18.0 and later add the netmask,
 -- gateway, DNS, BSSID and hostname; older firmware shows the rest.
 
 local wifi = termina.wifi

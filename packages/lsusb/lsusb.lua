@@ -1,6 +1,6 @@
--- lsub: lists the USB devices plugged into the USB card, like lsusb.
---   lsub      one line per device: port, vid:pid, vendor, its HID interfaces
---   lsub -v   also the card's status and each interface's report descriptor
+-- lsusb: lists the USB devices plugged into the USB card.
+--   lsusb      one line per device: port, vid:pid, vendor, its HID interfaces
+--   lsusb -v   also the card's status and each interface's report descriptor
 --             size
 -- It reads the files the USB card serves on /n/usb (TERMINA 9.10.0 and
 -- later, with an RP2350 USB card): /n/usb/<port>/info holds "none", or
@@ -57,12 +57,12 @@ local function main()
   local verbose = false
   for _, a in ipairs(arg) do
     if a == "-v" then verbose = true
-    else return print("usage: lsub [-v]") end
+    else return print("usage: lsusb [-v]") end
   end
 
   local info = readFile(ROOT .. "/info")
   if not info then
-    print("lsub: no USB card (" .. ROOT .. " is not mounted; try \"mount usb\")")
+    print("lsusb: no USB card (" .. ROOT .. " is not mounted; try \"mount usb\")")
     return
   end
   if verbose then

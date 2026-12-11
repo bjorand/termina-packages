@@ -1,11 +1,13 @@
 -- lsusb: lists the USB devices plugged into the USB card.
 --   lsusb      one line per device: port, vid:pid, vendor, its HID interfaces
---   lsusb -v   also the card's status and each interface's report descriptor
---             size
+--              or "ethernet (eth0)" for a USB Ethernet adapter
+--   lsusb -v   also the card's status, each interface's report descriptor
+--             size and the Ethernet adapter's status
 -- It reads the files the USB card serves on /n/usb (TERMINA 9.10.0 and
 -- later, with an RP2350 USB card): /n/usb/<port>/info holds "none", or
 -- "vid <hex>", "pid <hex>" and one "<iface> keyboard|mouse|other" line per
--- HID interface.
+-- HID interface, or "net eth0" for the Ethernet adapter (TERMINA 9.19.0 and
+-- later; older cards leave the adapter out).
 
 local ROOT = "/n/usb"
 local PORTS = 4
@@ -24,6 +26,7 @@ local VENDORS = {
   ["2dc8"] = "8BitDo", ["2e8a"] = "Raspberry Pi", ["3151"] = "YICHIP",
   ["3434"] = "Keychron", ["413c"] = "Dell", ["1532"] = "Razer",
   ["046e"] = "Behavior Tech", ["0e8f"] = "GreenAsia",
+  ["0b95"] = "ASIX",
 }
 
 -- The whole content of a file, or nil.
@@ -45,6 +48,7 @@ local function portDevice(port)
     local key, value = line:match("^(%S+)%s+(%S+)")
     if key == "vid" then dev.vid = value
     elseif key == "pid" then dev.pid = value
+    elseif key == "net" then dev.net = value
     elseif key and key:match("^%d+$") then
       dev.ifaces[#dev.ifaces + 1] = { n = tonumber(key), kind = value }
     end
@@ -77,6 +81,7 @@ local function main()
       found = found + 1
       local kinds = {}
       for _, i in ipairs(dev.ifaces) do kinds[#kinds + 1] = i.kind end
+      if dev.net then kinds[#kinds + 1] = "ethernet (" .. dev.net .. ")" end
       local vendor = VENDORS[dev.vid:lower()]
       print(string.format("Port %d: ID %s:%s%s  %s", port, dev.vid, dev.pid,
         vendor and (" " .. vendor) or "", table.concat(kinds, ", ")))
@@ -85,6 +90,10 @@ local function main()
           local desc = readFile(string.format("%s/%d/%d/desc", ROOT, port, i.n))
           print(string.format("  interface %d: %s, report descriptor %d bytes",
             i.n, i.kind, desc and #desc or 0))
+        end
+        if dev.net then
+          local status = readFile(ROOT .. "/" .. dev.net .. "/status")
+          for line in (status or ""):gmatch("[^\r\n]+") do print("  " .. line) end
         end
       end
     elseif verbose then

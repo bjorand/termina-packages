@@ -11,8 +11,14 @@
 -- The world stands still and the camera flies right: the card then moves
 -- the picture it has and draws only the column that comes into view, the
 -- bird and the clouds, instead of the whole screen each frame. The sky and
--- the ground repeat every 64 dots, so that every 64 dots the camera and the
--- world go back by as much without anything changing on the screen.
+-- the ground repeat every LOOP dots, so that every LOOP dots the camera and
+-- the world go back by as much without anything changing on the screen.
+-- The card has one framebuffer: it moves the picture at once, then draws
+-- what changed strip by strip, while the screen shows it. A short step
+-- back would move the bird and the clouds for a moment before they are
+-- drawn again where they belong, a flash. LOOP is more than half the screen
+-- wide: the card then draws the whole picture again in place, the same
+-- picture, and nothing shows.
 local key, sys, store, iso = termina.key, termina.sys, termina.store, termina.iso
 local synth = termina.synth
 
@@ -73,12 +79,16 @@ for i = 1, 5 do
 end
 
 -- Two sprites that draw nothing, kept for their size: the card draws a
--- sprite only in the screen strips its depth may reach, which depends on
--- the tallest sprite above and below its foot. With these, depths 38 to 42
--- reach every strip, so that they can serve as layers.
-local REACH_DOWN = addSprite(5, 1, 255, function() return 0 end, 0, 0)
-local REACH_UP = addSprite(6, 1, 255, function() return 0 end, 0, 255)
-local L_BACK, L_PILLAR, L_BIRD, L_GROUND = 38, 39, 40, 41
+-- sprite only in the screen rows its depth may reach, which depends on the
+-- tallest sprite above and below its foot. With these, a few depths reach
+-- every row of the view (DEPTH, worked out once the view's height is
+-- known). Every sprite takes that depth, and the card draws sprites of the
+-- same depth in the order they come: the hills and clouds, the pillars,
+-- the bird, the ground.
+local REACH = 255
+addSprite(5, 1, REACH, function() return 0 end, 0, 0)
+addSprite(6, 1, REACH, function() return 0 end, 0, REACH)
+local DEPTH
 
 -- The bird, from 13x8 art drawn at three times its size.
 local INK = {k = BLACK, r = RED, y = YELLOW, w = WHITE}
@@ -137,8 +147,8 @@ local GROUND = addSprite(11, GW, GH, function(x, y)
   return ((x + y) // 8) % 2 == 0 and DIRT or STRIPE
 end)
 
--- Hills: two 160-dot halves of a 320-dot loop, a far ridge behind a near one.
-local HW, HH = 160, 56
+-- Hills: two halves of a 2 * HW loop, a far ridge behind a near one.
+local HW, HH = 192, 56  -- HILL_LOOP: twice LOOP
 local HILL_LOOP = 2 * HW
 local function ridge(x, a, b, c)
   local t = x * 2 * math.pi / HILL_LOOP
@@ -172,17 +182,17 @@ local BIRD_X = 70
 local GRAVITY, FLAP, FALL_MAX, SPEED = 0.95, -9.5, 12, 3
 
 -- The map: the sky. Diagonal d of tiles (x + y = d) lies at screen row
--- d * 8 - CAMY; columns x - y = k at 16 k + 16 - camera x. A 48x48 map,
--- seen from diagonal 14 to 80, covers the screen for camera x from CAMX
--- to CAMX + LOOP.
-local MAPN, CAMX, CAMY = 48, 16 - 150 - 32, 120
-local LOOP = 64  -- the sky and the ground repeat every LOOP dots
-local OFF = 0    -- the camera: CAMX + OFF, OFF from 0 to LOOP - 1
-local wraps = 0  -- how many times the camera went back by LOOP
+-- d * 8 - CAMY; columns x - y = k at 16 k + 16 - camera x. A 52x52 map,
+-- seen from diagonal 18 to 84, has columns -18 to 18 there: they cover
+-- the screen for camera x from CAMX to CAMX + LOOP.
+local MAPN, CAMX, CAMY = 52, -230, 152
+local LOOP = 192  -- the sky (64) and the ground (16) repeat within it
+local OFF = 0     -- the camera: CAMX + OFF, OFF from 0 to LOOP - 1
+local wraps = 0   -- how many times the camera went back by LOOP
 
 local function skyMap()
   local t = {}
-  local first, last = 14, 80
+  local first, last = 18, 84
   local function band(d)
     return math.max(0, math.min(4, (d - first) * 5 // (last - first)))
   end
@@ -202,11 +212,11 @@ end
 -- A person at world position (wx, sy), its top left corner: on the screen
 -- at wx - OFF, sy.
 local people, np = {}, 0
-local function put(sprite, wx, sy, depth)
+local function put(sprite, wx, sy)
   np = np + 1
   local p = people[np]
   if not p then p = {}; people[np] = p end
-  p.sprite, p.x, p.y, p.depth = sprite, wx + CAMX, sy + CAMY, depth
+  p.sprite, p.x, p.y, p.depth = sprite, wx + CAMX, sy + CAMY, DEPTH
 end
 
 -- ---------------------------------------------------------------- sound
@@ -320,20 +330,20 @@ local function scene()
   -- here they start at hx, a multiple of HILL_LOOP back, so that the halves
   -- keep their order.
   local hx = -((wraps * LOOP) % HILL_LOOP)
-  for i = 0, 3 do put(HILLS[i % 2 + 1], hx + i * HW, GROUND_Y - HH + 2, L_BACK) end
-  for _, c in ipairs(clouds) do put(CLOUDSPR, math.floor(c.x), c.y, L_BACK) end
+  for i = 0, 3 do put(HILLS[i % 2 + 1], hx + i * HW, GROUND_Y - HH + 2) end
+  for _, c in ipairs(clouds) do put(CLOUDSPR, math.floor(c.x), c.y) end
   for _, p in ipairs(G.pillars) do
     local top, bottom = p.gap, p.gap + GAP
-    put(CAP, p.x - 3, top - CAPH, L_PILLAR)
+    put(CAP, p.x - 3, top - CAPH)
     local y = top - CAPH - SEG
-    while y > -SEG do put(PILLAR, p.x, y, L_PILLAR); y = y - SEG end
-    put(CAP, p.x - 3, bottom, L_PILLAR)
+    while y > -SEG do put(PILLAR, p.x, y); y = y - SEG end
+    put(CAP, p.x - 3, bottom)
     y = bottom + CAPH
-    while y < GROUND_Y do put(PILLAR, p.x, y, L_PILLAR); y = y + SEG end
+    while y < GROUND_Y do put(PILLAR, p.x, y); y = y + SEG end
   end
-  put(BIRD[G.wing], OFF + BIRD_X, math.floor(G.y + 0.5), L_BIRD)
+  put(BIRD[G.wing], OFF + BIRD_X, math.floor(G.y + 0.5))
   -- The ground's stripes repeat every 16 dots: it stays where it is.
-  for i = 0, (W + LOOP) // GW + 1 do put(GROUND, i * GW, GROUND_Y, L_GROUND) end
+  for i = 0, (W + LOOP) // GW + 1 do put(GROUND, i * GW, GROUND_Y) end
   for i = #people, np + 1, -1 do people[i] = nil end
 end
 
@@ -364,6 +374,14 @@ end
 
 local ok, err = pcall(function()
   W, VIEWH = iso.open()
+  -- The card draws a rectangle of world rows [top, bottom) with the depths
+  -- from (top - REACH - 8) // 8 - 1 to (bottom + REACH) // 8 + 1 (8: half a
+  -- tile). The narrowest choice is that of one row: the last of the view
+  -- for the first bound, the first for the second.
+  local lo = (CAMY + VIEWH - 1 - REACH - 8) // 8 - 1
+  local hi = (CAMY + 1 + REACH) // 8 + 1
+  assert(lo <= hi, "flit: the view is too tall for the card's depths")
+  DEPTH = hi
   GROUND_Y = VIEWH - GH
   FH = GROUND_Y
   GAP = math.max(110, FH * 27 // 100)
@@ -373,6 +391,7 @@ local ok, err = pcall(function()
   for id = 0, 63 do tbl[id + 1] = entries[id] or string.rep("\0", 8) end
   iso.load(table.concat(tbl), SPRITES)
   iso.load(string.rep("\0", 8 * 64), info.sprites64)
+  assert(nextAt <= info.dark, "flit: the art does not fit in the card's store")
   iso.load(table.concat(pixels), info.pixels)
   iso.map(MAPN, MAPN, skyMap())
   for i = 1, 3 do

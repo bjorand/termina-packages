@@ -1,11 +1,13 @@
 -- sandtower: a thief escapes a desert tower, room by room. Run, jump,
 -- hang from the ledges, mind the spikes and the floors that give way, and
--- find the plates that open the gates.
+-- find the plates that open the gates. Guards with swords stand in the
+-- way: the thief draws his own when one is near.
 --   Left/Right run (turn around first)   Up jump: up to a ledge, or forward
 --   with Left/Right, farther when running   Up when hanging: climb
 --   Down: crouch, climb down an edge, let go, drink a flask
 --   Space with Left/Right: a careful step (spikes do not hurt then)
 --   Up at the open way out: next level      Q or Esc quits
+--   Sword drawn: Left/Right step toward or back, Space strike, Up parry
 --
 -- The video card draws it all with its iso engine, used as a 2D sprite
 -- engine (see flit): the back wall is the map, everything else is a
@@ -28,15 +30,17 @@ local art = require "sandtower.art"
 local LEVELS = require "sandtower.levels"
 
 print("Building the tower...")
-local A = art.build(info)
+local MAPN = 44
+local A = art.build(info, 2 * MAPN * MAPN)
 local F = A.frames
 
 local FRAME_MS = 40
 local CW, RH, COLS, ROWS = art.CW, art.RH, 10, 4
 local L_BACK, L_THIEF, L_FRONT   -- the layers' depths, once the view is known
-local MAPN, CAMX, CAMY = 44, 16 - 150, 88
+local CAMX, CAMY = 16 - 150, 88
 local RUN, JUMP_DX, RUNJUMP_DX = 3, 52, 84
 local HALFW = 7  -- half the thief's width, for the walls
+local REACH, GAP = 52, 26  -- a cut's reach; the closest two fighters stand
 
 local W, VIEWH, TOP
 
@@ -62,6 +66,11 @@ local SOUND = {
   drink = function() note(1, 660, 80); note(3, 990, 160) end,
   die = function() note(3, 65, 600) end,
   win = function() note(1, 1320, 300); note(3, 660, 300) end,
+  draw = function() note(1, 1760, 40) end,
+  swish = function() note(2, 1500, 50) end,
+  clang = function() note(2, 5200, 90); note(1, 2350, 70) end,
+  cut = function() note(3, 150, 140) end,
+  fallen = function() note(3, 80, 450) end,
 }
 
 -- ---------------------------------------------------------------- level
@@ -85,6 +94,20 @@ local function loadLevel(n)
   G.gates = {[1] = {open = 0, want = 0}, [2] = {open = 0, want = 0}}
   G.loose = {}     -- "room:c:r" -> frames since it was stepped on
   G.fallers = {}   -- loose floors falling
+  G.guards = {}
+  local gk = L.guard or {life = 3, parry = 0.3, attack = 0.04}
+  for i, R in ipairs(G.rooms) do
+    for r = 0, ROWS - 1 do
+      for c = 0, COLS - 1 do
+        if R.rows[r][c] == "G" then
+          R.rows[r][c] = "_"
+          G.guards[#G.guards + 1] = {room = i, r = r, x = c * CW + CW // 2, dir = -1,
+                                     life = gk.life, max = gk.life, parry = gk.parry,
+                                     attack = gk.attack, state = "fight", t = 0, cool = 15}
+        end
+      end
+    end
+  end
   -- The thief at S.
   for i, R in ipairs(G.rooms) do
     for r = 0, ROWS - 1 do
@@ -154,6 +177,13 @@ local function move(dx)
       local gx = cc * CW + CW // 2
       if d > 0 and P.x <= gx - HALFW and nx > gx - HALFW then nx = gx - HALFW; hit = true end
       if d < 0 and P.x >= gx + HALFW and nx < gx + HALFW then nx = gx + HALFW; hit = true end
+    end
+  end
+  -- Nor through a guard standing on his floor.
+  for _, g in ipairs(G.guards) do
+    if g.room == P.room and g.r == P.r and g.state ~= "dead" then
+      if d > 0 and P.x <= g.x - GAP and nx > g.x - GAP then nx = g.x - GAP; hit = true end
+      if d < 0 and P.x >= g.x + GAP and nx < g.x + GAP then nx = g.x + GAP; hit = true end
     end
   end
   P.x = nx
@@ -269,7 +299,132 @@ local function dirKey()
 end
 
 local GROUNDED = {stand = true, run = true, start = true, stop = true, turn = true, step = true,
-                  crouch = true, drink = true, land = true, hurt = true}
+                  crouch = true, drink = true, land = true, hurt = true,
+                  fight = true, fadv = true, fstrike = true, fparry = true, fhurt = true,
+                  fstun = true}
+-- The states from which the thief draws his sword when a guard is near.
+local ON_GUARD = {stand = true, run = true, start = true, stop = true, turn = true, step = true,
+                  crouch = true}
+
+-- The nearest living guard on the thief's floor, and how far.
+local function foe()
+  local best, bd
+  for _, g in ipairs(G.guards) do
+    if g.room == P.room and g.r == P.r and g.state ~= "dead" then
+      local dist = math.abs(g.x - P.x)
+      if not bd or dist < bd then best, bd = g, dist end
+    end
+  end
+  return best, bd
+end
+
+local function sparks(x, y)
+  if G.sparks then pcall(G.sparks.burst, G.sparks, 14, math.floor(x * 2), math.floor(y * 2)) end
+end
+
+-- Moves guard g by dx, never off his floor nor into the thief.
+local function guardMove(g, dx)
+  local nx = g.x + dx
+  local d = dx > 0 and 1 or -1
+  local ch = cell(g.room, col(nx + d * HALFW), g.r)
+  if not hasFloor(ch) or solid(ch) or gateShut(ch) then return end
+  if nx < HALFW or nx > COLS * CW - HALFW then return end
+  if P.room == g.room and P.r == g.r and P.state ~= "dead" then
+    if d > 0 and g.x <= P.x - GAP and nx > P.x - GAP then nx = P.x - GAP end
+    if d < 0 and g.x >= P.x + GAP and nx < P.x + GAP then nx = P.x + GAP end
+  end
+  g.x = nx
+end
+
+local function setGuard(g, s)
+  g.state, g.t = s, 0
+end
+
+-- The thief's cut lands on guard g: parried, or a wound. A guard just
+-- wounded is on his guard: he parries more often.
+local function thiefCuts(g)
+  local parries = g.state == "parry"
+  local chance = g.parry + (g.alert and 0.35 or 0)
+  if not parries and (g.state == "fight" or g.state == "adv") and math.random(1000) <= chance * 1000 then
+    setGuard(g, "parry")
+    parries = true
+  end
+  if parries then
+    SOUND.clang()
+    sparks((P.x + g.x) / 2, floorY(P.r) - 52)
+    -- The thief is thrown off balance; the guard answers at once.
+    move(-P.dir * 4)
+    setState("fstun")
+    g.riposte, g.alert = true, nil
+    return
+  end
+  g.life = g.life - 1
+  g.alert = true
+  SOUND.cut()
+  if g.life <= 0 then
+    setGuard(g, "dead")
+    SOUND.fallen()
+  else
+    setGuard(g, "hurt")
+  end
+end
+
+-- Guard g's cut lands on the thief: parried, or a wound.
+local function guardCuts(g)
+  if P.state == "fparry" and P.t <= 8 then
+    SOUND.clang()
+    sparks((P.x + g.x) / 2, floorY(P.r) - 52)
+    guardMove(g, -g.dir * 4)
+    g.cool = 18
+    return
+  end
+  hurt(1)
+  if P.life <= 0 then die("sword") else setState("fhurt") end
+end
+
+local function updateGuard(g)
+  g.t = g.t + 1
+  local s, t = g.state, g.t
+  if s == "dead" then g.frame = "g_dead"; return end
+  local dist = math.abs(P.x - g.x)
+  local engaged = P.room == g.room and P.r == g.r and dist < 120 and GROUNDED[P.state] ~= nil
+  if engaged and s ~= "hurt" and s ~= "strike" then g.dir = P.x > g.x and 1 or -1 end
+  if g.cool > 0 then g.cool = g.cool - 1 end
+  if s == "fight" then
+    g.frame = "g_fstand"
+    if not engaged then return end
+    if dist > REACH - 4 then g.step = 1; setGuard(g, "adv")
+    elseif dist < GAP + 6 then g.step = -1; setGuard(g, "adv")
+    elseif g.cool == 0 and math.random(1000) <= g.attack * 1000 then setGuard(g, "strike")
+    end
+  elseif s == "adv" then
+    g.frame = "g_fstand"
+    guardMove(g, g.dir * g.step * 1.5)
+    if t >= 6 then setGuard(g, "fight") end
+  elseif s == "strike" then
+    g.frame = t <= 5 and "g_fstrike1" or t <= 10 and "g_fstrike2" or "g_fstand"
+    if t == 6 then
+      SOUND.swish()
+      if engaged and dist <= REACH + 4 then guardCuts(g) end
+    end
+    if t >= 12 then
+      setGuard(g, "fight")
+      g.cool = math.max(g.cool, 12 + math.random(0, 24))
+    end
+  elseif s == "parry" then
+    g.frame = "g_fparry"
+    if g.riposte and t >= 4 then
+      setGuard(g, "strike")
+      g.riposte = nil
+    elseif t >= 8 then
+      setGuard(g, "fight")
+    end
+  elseif s == "hurt" then
+    g.frame = "g_fhurt"
+    if t <= 5 then guardMove(g, -g.dir * 2) end
+    if t >= 7 then setGuard(g, "fight"); g.cool = 4 end
+  end
+end
 
 local function update()
   local s = P.state
@@ -284,6 +439,17 @@ local function update()
       return
     end
     onGround()
+  end
+
+  -- A guard near on his floor: the sword comes out.
+  if ON_GUARD[s] then
+    local g, dist = foe()
+    if g and dist < 100 then
+      P.dir = g.x > P.x and 1 or -1
+      setState("fight")
+      SOUND.draw()
+      s, t = "fight", 0
+    end
   end
 
   if s == "stand" then
@@ -313,13 +479,50 @@ local function update()
       setState("start")
     end
 
+  elseif s == "fight" then
+    P.frame = "fstand"
+    local g, dist = foe()
+    if not g or dist > 160 then setState("stand"); return end
+    P.dir = g.x > P.x and 1 or -1
+    if IN.space then setState("fstrike")
+    elseif IN.up then setState("fparry")
+    elseif d then P.step = d == P.dir and 1 or -1; setState("fadv") end
+
+  elseif s == "fadv" then
+    P.frame = "fstand"
+    move(P.dir * P.step * 2)
+    if t >= 6 then setState("fight") end
+
+  elseif s == "fstrike" then
+    P.frame = t <= 4 and "fstrike1" or t <= 10 and "fstrike2" or "fstand"
+    if t == 5 then
+      SOUND.swish()
+      move(P.dir * 3)
+      local g, dist = foe()
+      if g and dist <= REACH + 6 and (g.x - P.x) * P.dir > 0 then thiefCuts(g) end
+    end
+    if t >= 13 and P.state == "fstrike" then setState("fight") end
+
+  elseif s == "fparry" then
+    P.frame = "fparry"
+    if t >= 10 then setState("fight") end
+
+  elseif s == "fstun" then
+    P.frame = "fstand"
+    if t >= 6 then setState("fight") end
+
+  elseif s == "fhurt" then
+    P.frame = "stop"
+    if t <= 5 then move(-P.dir * 2) end
+    if t >= 10 then setState("fight") end
+
   elseif s == "turn" then
     P.frame = "stop"
     if t == 1 then P.dir = -P.dir end
     if t >= 4 then setState("stand") end
 
   elseif s == "start" then
-    P.frame = "start"
+    P.frame = "run1"
     if move(P.dir * 1.5) then setState("stand") end
     if t >= 4 then setState("run") end
 
@@ -492,6 +695,9 @@ end
 
 -- The world around the thief: gates, loose floors, falling floors.
 local function world()
+  for _, g in ipairs(G.guards) do
+    if g.room == P.room then updateGuard(g) end
+  end
   for _, g in pairs(G.gates) do
     if g.open < g.want then g.open = math.min(g.want, g.open + 0.03) end
   end
@@ -544,6 +750,16 @@ end
 
 local FLOORISH = {["_"] = true, S = true, t = true, f = true, E = true, a = true, b = true}
 
+-- An emitter in exact colors (firmware 9.23), else in colors of the
+-- terminal's palette, which an older firmware wants.
+local function emitter(t, old)
+  local ok, e = pcall(fx.emitter, t)
+  if ok then return e end
+  for k, v in pairs(old) do t[k] = v end
+  ok, e = pcall(fx.emitter, t)
+  return ok and e or nil
+end
+
 local torches = {}
 local function lightTorches()
   for _, e in ipairs(torches) do pcall(e.remove, e) end
@@ -554,9 +770,10 @@ local function lightTorches()
     for c = 0, COLS - 1 do
       if R.rows[r][c] == "t" and #torches < 6 then
         local x, y = c * CW + 12, floorY(r) - 66
-        local e = fx.emitter {count = 14, shape = "block", size = 2, x = (x + 1) * 2, y = (y - 4) * 2,
-                              w = 10, h = 6, vx = {-12, 12}, vy = {-70, -30}, life = 320,
-                              color = 208, color2 = 226, twinkle = 90}
+        local e = emitter({count = 14, shape = "block", size = 2, x = (x + 1) * 2, y = (y - 4) * 2,
+                           w = 10, h = 6, vx = {-12, 12}, vy = {-70, -30}, life = 320,
+                           color = "#ff7a18", color2 = "#ffd048", twinkle = 90},
+                          {color = 208, color2 = 226})
         if e then torches[#torches + 1] = e end
       end
     end
@@ -601,8 +818,7 @@ local function scene()
       if FLOORISH[ch] then
         -- Plain floor: the longest slab that fits.
         local n = 1
-        while c + n < COLS and n < 4 and FLOORISH[R.rows[r][c + n]] do n = n + 1 end
-        if n == 3 then n = 2 end
+        while c + n < COLS and n < 2 and FLOORISH[R.rows[r][c + n]] do n = n + 1 end
         put(A.slab[n], c * CW, fy, L_FRONT)
         c = c + n
       else
@@ -627,7 +843,10 @@ local function scene()
   for _, f in ipairs(G.fallers) do
     if f.room == P.room then put(A.loose, f.c * CW, f.y, L_FRONT) end
   end
-  -- The thief.
+  -- The guards, then the thief.
+  for _, g in ipairs(G.guards) do
+    if g.room == P.room then put(F[g.frame or "g_fstand"].id, g.x, floorY(g.r), L_THIEF, g.dir < 0) end
+  end
   local fr = F[P.frame or "stand"]
   put(fr.id, P.x, P.y, L_THIEF, P.dir < 0)
   for i = #people, np + 1, -1 do people[i] = nil end
@@ -650,6 +869,11 @@ local function status(now)
   local life = string.rep("*", math.max(0, P.life)) .. string.rep("-", math.max(0, P.maxLife - P.life))
   if G.message and now < G.messageUntil then
     return string.format("%s  %s", life, G.message)
+  end
+  local g = GROUNDED[P.state] and foe()
+  if g and P.state:sub(1, 1) == "f" then
+    return string.format("Life %s     Guard %s     %s", life,
+      string.rep("*", g.life) .. string.rep("-", g.max - g.life), G.clock)
   end
   return string.format("Life %s     Level %d     %s", life, G.level, G.clock)
 end
@@ -691,8 +915,12 @@ local ok, err = pcall(function()
   art.load(iso, info, A)
   iso.map(MAPN, MAPN, wallMap())
   if fx and fx.available and fx.available() then
-    G.dust = fx.emitter {count = 0, shape = "block", size = 2, vx = {-70, 70}, vy = {-90, -20},
-                         gravity = 260, life = 700, color = 180, color2 = 137}
+    G.dust = emitter({count = 0, shape = "block", size = 2, vx = {-70, 70}, vy = {-90, -20},
+                      gravity = 260, life = 700, color = "#c8a070", color2 = "#8a6a44"},
+                     {color = 180, color2 = 137})
+    G.sparks = emitter({count = 0, shape = "block", size = 2, vx = {-150, 150}, vy = {-160, -10},
+                        gravity = 420, life = 260, color = "#fff4b0", color2 = "#ffa028"},
+                       {color = 229, color2 = 214})
   end
   sys.saver(false)
   loadLevel(rawget(_G, "SANDTOWER_LEVEL") or 1)  -- a test driver may pick the level
@@ -723,6 +951,7 @@ end)
 
 for _, e in ipairs(torches) do pcall(e.remove, e) end
 if G.dust then pcall(G.dust.remove, G.dust) end
+if G.sparks then pcall(G.sparks.remove, G.sparks) end
 if snd then pcall(synth.off) end
 pcall(iso.close)
 if not ok then error(err, 0) end

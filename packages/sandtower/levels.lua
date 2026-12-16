@@ -4,13 +4,16 @@
 --   "^" spikes                  "~" loose floor    "S" start
 --   "t" torch on the wall       "f" flask of life  "E" the way out
 --   "1" "2" pressure plates; "a" "b" the gates they open (a by 1, b by 2)
+--   "G" a guard with a sword, on a floor
 -- links: the rooms on the left, the right and below. A room with nothing
 -- below has a bottomless pit under its holes. door: the plate group that
--- opens the way out.
+-- opens the way out. guard: the guards' life, how often they parry (0 to
+-- 1) and how eager they are to strike (each frame, 0 to 1).
 return {
   {
     name = "The lower halls",
     door = 1,
+    guard = {life = 3, parry = 0.35, attack = 0.05},
     rooms = {
       {
         rows = {
@@ -33,7 +36,7 @@ return {
       {
         rows = {
           "##########",
-          "__~~__1__ ",
+          "__~~__1_G ",
           "##__ _a_E_",
           "_________#",
         },
@@ -44,6 +47,7 @@ return {
   {
     name = "The galleries",
     door = 2,
+    guard = {life = 4, parry = 0.5, attack = 0.07},
     rooms = {
       {
         rows = {
@@ -67,7 +71,7 @@ return {
         rows = {
           "##########",
           "##########",
-          "_1_a___t__",
+          "_1_a___tG_",
           "##########",
         },
         left = 2, right = 4,

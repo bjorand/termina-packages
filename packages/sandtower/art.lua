@@ -18,6 +18,8 @@ local COLORS = {
   {"sash", 0xd8a030}, {"hair", 0x1c1410}, {"shoe", 0x5a3a20},
   {"plateTop", 0xe6c48a}, {"loose", 0xb8925a}, {"crack", 0x5a4028}, {"rubble", 0x7a5c3c},
   {"text", 0xf0e0c0}, {"band", 0x120c08},
+  {"gvest", 0x8a2a24}, {"gvestDk", 0x641c18}, {"gpants", 0x3c3654}, {"gpantsDk", 0x2a263e},
+  {"gsash", 0x1e1a24}, {"turban", 0xdcd4c4}, {"blade", 0xe8ecf4}, {"hilt", 0xc89a3a},
 }
 M.C = {}
 M.PALETTE = {}
@@ -73,26 +75,45 @@ local function rlePixels(w, h, dot)
   return table.concat(offs) .. table.concat(rows)
 end
 
-local function newStore(info)
-  local S = {entries = {}, blobs = {}, at = info.pixels, n = 0}
-  -- A sprite; (ax, ay) is its foot. Returns its id.
-  function S.add(w, h, ax, ay, dot, rle)
+-- The pixels go where the store has room: its pixel area, and the end of
+-- the map area that the map (mapBytes) leaves. The second table of
+-- sprites (ids 64 to 127) stays empty: the card measures every sprite.
+local function newStore(info, mapBytes)
+  local S = {entries = {}, n = 0,
+             regions = {{at = info.pixels, stop = info.dark, blobs = {}, start = info.pixels},
+                        {at = info.map + mapBytes, stop = info.sprites64, blobs = {},
+                         start = info.map + mapBytes}}}
+  -- Room for data: its offset in the store.
+  local function place(data)
+    for _, R in ipairs(S.regions) do
+      if R.at + #data <= R.stop then
+        local at = R.at
+        R.blobs[#R.blobs + 1] = data
+        R.at = R.at + #data
+        return at
+      end
+    end
+    error("the art does not fit in the store")
+  end
+  -- A sprite whose pixels are at offset at; (ax, ay) is its foot.
+  function S.entry(w, h, ax, ay, at, rle)
     local id = S.n
     assert(id < 64, "too many sprites")
     S.n = id + 1
-    local data = rle and rlePixels(w, h, dot) or rawPixels(w, h, dot)
-    S.entries[id] = string.pack("<BBBBI3B", w, h, ax, ay, S.at, rle and 1 or 0)
-    S.blobs[#S.blobs + 1] = data
-    S.at = S.at + #data
-    assert(S.at <= info.dark, "the art does not fit in the store")
+    S.entries[id] = string.pack("<BBBBI3B", w, h, ax, ay, at, rle and 1 or 0)
     return id
+  end
+  -- A sprite drawn by dot(x, y). Returns its id and its pixels' offset.
+  function S.add(w, h, ax, ay, dot, rle)
+    local at = place(rle and rlePixels(w, h, dot) or rawPixels(w, h, dot))
+    return S.entry(w, h, ax, ay, at, rle), at
   end
   return S
 end
 
--- ---------------------------------------------------------------- thief
+-- ---------------------------------------------------------------- people
 
-local CANW, CANH, AX, AY = 48, 112, 24, 82
+local CANW, CANH, AX, AY = 96, 112, 48, 82
 local sin, cos, rad = math.sin, math.cos, math.rad
 
 -- The point len away from (x, y) at angle a: 0 straight down, 90 forward.
@@ -100,9 +121,16 @@ local function seg(x, y, a, len)
   return x + len * sin(rad(a)), y + len * cos(rad(a))
 end
 
--- Draws pose p (angles in degrees, facing right) into a canvas; returns
--- the canvas (y * CANW + x -> color) and the near hand.
-local function figure(p)
+-- The thief's colors and the guards'.
+local THIEF = {vest = C.vest, vestDk = C.vestDk, pants = C.pants, pantsDk = C.pantsDk,
+               sash = C.sash, hair = C.hair}
+local GUARD = {vest = C.gvest, vestDk = C.gvestDk, pants = C.gpants, pantsDk = C.gpantsDk,
+               sash = C.gsash, turban = C.turban}
+
+-- Draws pose p (angles in degrees, facing right) in colors k into a
+-- canvas; returns the canvas (y * CANW + x -> color) and the near hand.
+-- p.sword: the blade's angle when the near hand holds one.
+local function figure(p, k)
   local hx, hy = 0, 0
   local t = p.t or 0
   local sx, sy = hx + 17 * sin(rad(t)), hy - 17 * cos(rad(t))      -- shoulders
@@ -150,21 +178,36 @@ local function figure(p)
     end
   end
   -- Far arm and leg, darker; the torso; the near leg, the head, the near arm.
-  line(sx, sy, fa[1], fa[2], 1.6, C.vestDk)
+  line(sx, sy, fa[1], fa[2], 1.6, k.vestDk)
   line(fa[1], fa[2], fa[3], fa[4], 1.3, C.skinDk)
   stamp(fa[3], fa[4], 1.6, C.skinDk)
-  line(hx, hy, fk[1], fk[2], 2.2, C.pantsDk)
-  line(fk[1], fk[2], fk[3], fk[4], 1.8, C.pantsDk)
+  line(hx, hy, fk[1], fk[2], 2.2, k.pantsDk)
+  line(fk[1], fk[2], fk[3], fk[4], 1.8, k.pantsDk)
   line(fk[3], fk[4], fk[5], fk[6], 1.3, C.shoe)
-  line(hx, hy, sx, sy, 3.4, C.vest)
-  line(hx, hy, hx + 3 * sin(rad(t)), hy - 3 * cos(rad(t)), 3.3, C.sash)
-  line(hx, hy, nk[1], nk[2], 2.3, C.pants)
-  line(nk[1], nk[2], nk[3], nk[4], 1.9, C.pants)
+  line(hx, hy, sx, sy, 3.4, k.vest)
+  line(hx, hy, hx + 3 * sin(rad(t)), hy - 3 * cos(rad(t)), 3.3, k.sash)
+  line(hx, hy, nk[1], nk[2], 2.3, k.pants)
+  line(nk[1], nk[2], nk[3], nk[4], 1.9, k.pants)
   line(nk[3], nk[4], nk[5], nk[6], 1.3, C.shoe)
   stamp(headX, headY, 4.2, C.skin)
-  stamp(headX - 1.6, headY - 1.8, 3.6, C.hair)
-  line(sx, sy, na[1], na[2], 1.7, C.vest)
+  if k.turban then
+    stamp(headX - 0.6, headY - 2.4, 4.0, k.turban)
+    stamp(headX - 3.6, headY - 0.6, 1.6, k.turban)
+  else
+    stamp(headX - 1.6, headY - 1.8, 3.6, k.hair)
+  end
+  line(sx, sy, na[1], na[2], 1.7, k.vest)
   line(na[1], na[2], na[3], na[4], 1.4, C.skin)
+  if p.sword then
+    -- A curved blade: two straight halves, the tip bent back a little.
+    local mx, my = seg(na[3], na[4], p.sword, 11)
+    local tx, ty = seg(mx, my, p.sword + 14, 9)
+    line(na[3], na[4], mx, my, 0.8, C.blade)
+    line(mx, my, tx, ty, 0.6, C.blade)
+    local gx, gy = seg(na[3], na[4], p.sword + 90, 2.5)
+    local hx2, hy2 = seg(na[3], na[4], p.sword - 90, 2.5)
+    line(gx, gy, hx2, hy2, 0.7, C.hilt)
+  end
   stamp(na[3], na[4], 1.7, C.skin)
   -- A dark outline around it all.
   local out = {}
@@ -185,7 +228,6 @@ end
 -- The poses, facing right. Angles: 0 points down, 90 forward, 180 up.
 local POSES = {
   stand = {t = 3, ft = 4, fs = 0, bt = -4, bs = 0, fu = 8, ff = 14, bu = -6, bf = 2},
-  start = {t = 14, ft = 18, fs = 0, bt = -14, bs = -25, fu = -12, ff = 30, bu = 12, bf = 50},
   stop = {t = -12, ft = 28, fs = 24, bt = -8, bs = -28, fu = 30, ff = 60, bu = 10, bf = 40},
   crouch = {t = 35, ft = 75, fs = -50, bt = 55, bs = -75, fu = 45, ff = 70, bu = 30, bf = 55},
   reach = {t = 0, ft = 2, fs = -2, bt = -6, bs = -8, fu = 172, ff = 178, bu = 168, bf = 176},
@@ -205,6 +247,19 @@ local HALF = {
   {a = 8, as = -6, b = 2, bs = -85, t = 14},
   {a = -24, as = -55, b = 38, bs = 12, t = 12},
 }
+-- With the sword drawn: en garde, a step, the swing back and the cut, the
+-- parry; the guards also reel and fall.
+local FIGHT = {
+  fstand = {t = 6, ft = 24, fs = 8, bt = -20, bs = -12, fu = 55, ff = 95, bu = -30, bf = 10, sword = 112},
+  fstrike1 = {t = -6, ft = 24, fs = 8, bt = -20, bs = -12, fu = 150, ff = 175, bu = -40, bf = 0, sword = 200},
+  fstrike2 = {t = 22, ft = 42, fs = 18, bt = -32, bs = -20, fu = 82, ff = 88, bu = -60, bf = -30, sword = 92},
+  fparry = {t = 0, ft = 20, fs = 6, bt = -18, bs = -10, fu = 100, ff = 150, bu = -30, bf = 10, sword = 172},
+}
+local GUARD_ONLY = {
+  fhurt = {t = -20, ft = 10, fs = 0, bt = -16, bs = -6, fu = 20, ff = 50, bu = 40, bf = 80, sword = 60},
+  dead = POSES.dead,
+}
+
 for k = 1, 6 do
   local h = HALF[(k - 1) % 3 + 1]
   local ft, fs, bt, bs = h.a, h.as, h.b, h.bs
@@ -229,8 +284,8 @@ local function slabDot(w)
 end
 
 -- Builds everything; returns the sprites and the frames of the thief.
-function M.build(info)
-  local S = newStore(info)
+function M.build(info, mapBytes)
+  local S = newStore(info, mapBytes)
   local A = {}
   -- The back wall: diamonds of two stones with mortar between, as map tiles.
   for i, c in ipairs({C.wallA, C.wallB}) do
@@ -240,14 +295,15 @@ function M.build(info)
         if x == 16 - hw or y == 0 or y == 15 then return C.mortar end
         return c
       end
-    end)
+    end, true)
   end
   -- Two sprites that draw nothing, for their reach (see the main file).
-  A.reachDown = S.add(1, 255, 0, 0, function() return 0 end)
-  A.reachUp = S.add(1, 255, 0, 255, function() return 0 end)
-  -- Floor slabs one, two and four cells wide.
+  -- sharing their clear pixels.
+  local _, zero = S.add(1, 255, 0, 0, function() return 0 end)
+  S.entry(1, 255, 0, 255, zero)
+  -- Floor slabs one and two cells wide.
   A.slab = {}
-  for _, n in ipairs({1, 2, 4}) do A.slab[n] = S.add(30 * n, SLAB, 0, 0, slabDot(30 * n)) end
+  for _, n in ipairs({1, 2}) do A.slab[n] = S.add(30 * n, SLAB, 0, 0, slabDot(30 * n)) end
   A.loose = S.add(30, SLAB, 0, 0, function(x, y)
     if (x == 9 + y or x == 20 - y // 2) and y < 6 then return C.crack end
     if y < 4 then return C.loose end
@@ -290,16 +346,18 @@ function M.build(info)
     if y % 15 == 0 or bx == 0 then return C.brickHi end
     return C.brick
   end)
-  -- A portcullis, closed to almost open: the bottom rises.
+  -- A portcullis, closed to almost open: the bottom rises. The smaller
+  -- ones are the bottom of the whole one, its pixels.
   A.gate = {}
-  for k, h in ipairs({104, 72, 40, 10}) do
-    A.gate[k] = S.add(16, h, 0, 0, function(x, y)
-      if x == 1 or x == 2 or x == 7 or x == 8 or x == 13 or x == 14 then
-        return (x % 6 == 1) and C.ironHi or C.iron
-      end
-      if y % 14 == 6 or y == h - 1 then return y % 14 == 6 and C.iron or C.ironHi end
-    end, true)
-  end
+  local GH = 104
+  local at
+  A.gate[1], at = S.add(16, GH, 0, 0, function(x, y)
+    if x == 1 or x == 2 or x == 7 or x == 8 or x == 13 or x == 14 then
+      return (x % 6 == 1) and C.ironHi or C.iron
+    end
+    if y % 14 == 6 or y == GH - 1 then return y % 14 == 6 and C.iron or C.ironHi end
+  end)
+  for k, h in ipairs({72, 40, 10}) do A.gate[k + 1] = S.entry(16, h, 0, 0, at + (GH - h) * 16) end
   -- The way out: an arch over a dark doorway, and its door that slides up.
   A.arch = S.add(30, 84, 0, 0, function(x, y)
     local inside = x >= 5 and x < 25 and (y >= 14 or (x - 15) ^ 2 + (y - 14) ^ 2 < 100)
@@ -307,14 +365,14 @@ function M.build(info)
     if x >= 1 and x < 29 and (y >= 10 or (x - 15) ^ 2 + (y - 14) ^ 2 < 196) then
       return ((x // 5 + y // 7) % 2 == 0) and C.brick or C.brickHi
     end
-  end, true)
+  end)
+  -- The door, and its bottom as it slides up.
   A.door = {}
-  for k, h in ipairs({70, 46, 22}) do
-    A.door[k] = S.add(20, h, 0, 0, function(x, y)
-      if x % 5 == 4 or y == h - 1 then return C.woodDk end
-      return C.wood
-    end)
-  end
+  A.door[1], at = S.add(20, 70, 0, 0, function(x, y)
+    if x % 5 == 4 or y == 69 then return C.woodDk end
+    return C.wood
+  end)
+  for k, h in ipairs({46, 22}) do A.door[k + 1] = S.entry(20, h, 0, 0, at + (70 - h) * 20) end
   A.flask = S.add(8, 12, 0, 0, function(x, y)
     if y < 2 then return (x >= 3 and x < 5) and C.cork or 0 end
     if y < 5 then return (x >= 3 and x < 5) and C.glass or 0 end
@@ -324,14 +382,19 @@ function M.build(info)
     if y < 4 then return (x >= 1 and x < 7) and C.wood or 0 end
     if x >= 3 and x < 5 then return C.bracket end
   end, true)
-  -- The thief: each frame cut to its size, its foot on the ground under
-  -- the hip; hx, hy: its near hand from the foot.
+  -- The thief and the guards: each frame cut to its size, its foot on the
+  -- ground under the hip; hx, hy: its near hand from the foot. The
+  -- guards' frames are named "g_" and the pose.
   A.frames = {}
+  local todo = {}
+  for name, p in pairs(POSES) do todo[name] = {p, THIEF} end
+  for name, p in pairs(FIGHT) do todo[name] = {p, THIEF}; todo["g_" .. name] = {p, GUARD} end
+  for name, p in pairs(GUARD_ONLY) do todo["g_" .. name] = {p, GUARD} end
   local names = {}
-  for name in pairs(POSES) do names[#names + 1] = name end
+  for name in pairs(todo) do names[#names + 1] = name end
   table.sort(names)
   for _, name in ipairs(names) do
-    local cv, hx, hy = figure(POSES[name])
+    local cv, hx, hy = figure(todo[name][1], todo[name][2])
     local x0, y0, x1, y1 = CANW, CANH, -1, -1
     for k in pairs(cv) do
       local x, y = k % CANW, k // CANW
@@ -357,7 +420,9 @@ function M.load(iso, info, A)
   for id = 0, 63 do tbl[id + 1] = S.entries[id] or string.rep("\0", 8) end
   iso.load(table.concat(tbl), info.map - 8 * 64)
   iso.load(string.rep("\0", 8 * 64), info.sprites64)
-  iso.load(table.concat(S.blobs), info.pixels)
+  for _, R in ipairs(S.regions) do
+    if #R.blobs > 0 then iso.load(table.concat(R.blobs), R.start) end
+  end
 end
 
 return M

@@ -1,13 +1,14 @@
 -- sandcastle: a beach, the sea, and all the time in the world. Pile up
 -- wet sand, dig moats, pat the walls smooth, stamp towers with a bucket,
--- plant flags and torches, and watch the waves come up the beach, soak the
--- foot of the walls and wash the castle away, a little more with each wave.
--- The day goes by: dawn, noon, dusk, then the night and its stars.
+-- plant flags and torches, put a boat to sea, and watch the waves come up
+-- the beach, soak the foot of the walls and wash the castle away, a little
+-- more with each wave. Fish jump, gulls go by (and drop what gulls drop),
+-- the day goes by: dawn, noon, dusk, then the night and its stars.
 --
 --   Mouse: left button uses the tool, right button digs, wheel sizes it.
 --   Without a mouse: arrows move, Space uses the tool, [ and ] size it.
 --   1 sand  2 dig  3 pat  4 tower  5 wall  6 water
---   7 shell  8 flag  9 torch  0 takes a thing away   (Tab: next tool)
+--   7 shell  8 flag  9 torch  B boat  0 takes a thing away  (Tab: next)
 --   W calm, gentle, rough or stormy sea   T the tide comes and goes
 --   Y the day goes by or stands still   C a castle to start from
 --   S saves the beach, L loads it back   N a new beach   M sound on/off
@@ -23,7 +24,7 @@ local terrain, key, sys, mouse = termina.terrain, termina.key, termina.sys, term
 local fx, synth, fs = termina.fx, termina.synth, termina.fs
 
 if not (terrain and terrain.available and terrain.available()) then
-  print("sandcastle: needs TERMINA 9.26 or later and its video card (flash video/ too)")
+  print("sandcastle: needs TERMINA 9.27 or later and its video card (flash video/ too)")
   return
 end
 
@@ -56,7 +57,8 @@ local SEAS = {
   {name = "rough", waves = 5.0, period = 6.0},
   {name = "stormy", waves = 7.5, period = 5.2},
 }
-local TOOLS = {"sand", "dig", "pat", "tower", "wall", "water", "shell", "flag", "torch", "take"}
+local TOOLS = {"sand", "dig", "pat", "tower", "wall", "water", "shell", "flag", "torch", "take",
+               "boat"}
 local SAVE_DIR, SAVE = "/sandcastle", "/sandcastle/beach.sav"
 local DAY_SECONDS = 480  -- a whole day, dawn to dawn
 
@@ -72,10 +74,12 @@ end
 
 -- ---------------------------------------------------------------- props
 
--- Things standing on the sand: {kind, x, y (cells), ...}. The card shows
--- 32 at most; the gulls keep two of them.
+-- Things standing on the sand or floating: {kind, x, y (cells), ...}, the
+-- gulls that landed among them. The card shows 32 at most: 22 for these,
+-- 10 for the life going by (life: fish, gulls flying, what they drop).
 local props = {}
-local MAX_PROPS = 30
+local life = {}
+local MAX_PROPS = 22
 
 local function sandAt(x, y)
   local i = math.max(0, math.min(W - 1, math.floor(x + 0.5)))
@@ -95,6 +99,8 @@ local function place(kind, x, y)
     p.kind = r == 1 and "shell" or r == 2 and "scallop" or "starfish"
   elseif kind == "flag" then
     p.blue = math.random() < 0.5
+  elseif kind == "boat" then
+    p.vx, p.vy, p.lastD = (math.random() - 0.5) * 0.6, 0, select(2, sandAt(x, y))
   end
   props[#props + 1] = p
   return p
@@ -153,13 +159,14 @@ local function newBeach()
     end
   end
   props = {}
+  life = {}
   scatterShells(10)
 end
 
 -- ---------------------------------------------------------------- saving
 
 -- The sand (half dots), its wetness, then the things: a file of bytes.
-local KINDS = {"shell", "scallop", "starfish", "flag", "bflag", "torch"}
+local KINDS = {"shell", "scallop", "starfish", "flag", "bflag", "torch", "boat"}
 
 local function save()
   local sand, wet = {}, {}
@@ -204,6 +211,7 @@ local function load()
   end
   at = at + 2 * n
   props = {}
+  life = {}
   local count = data:byte(at)
   at = at + 1
   for _ = 1, count do
@@ -474,7 +482,7 @@ updateEmbers()
 local HINTS = {
   "Left: build  Right: dig  Wheel: size",
   "1-6 sand dig pat tower wall water",
-  "7 shell 8 flag 9 torch 0 take away",
+  "7 shell 8 flag 9 torch B boat 0 take",
   "W waves T tide Y day S save L load",
   "C castle  N new beach  M sound  Q quits",
 }
@@ -493,6 +501,7 @@ local function handleKey(e)
   local k = e.type == "char" and e.ch:lower() or e.key
   if k == "q" or k == "esc" then quit = true
   elseif k and k:match("^[0-9]$") then toolIx = k == "0" and 10 or tonumber(k)
+  elseif k == "b" then toolIx = 11
   elseif k == "tab" then toolIx = toolIx % #TOOLS + 1
   elseif k == "w" then seaIx = seaIx % #SEAS + 1; applySea()
   elseif k == "t" then tideOn = not tideOn; say(tideOn and "The tide comes and goes" or "The tide stays")
@@ -524,12 +533,145 @@ local function propList(now)
       sp = (now // 150 + p.phase) % 2 == 0 and S.torch1 or S.torch2
     elseif p.kind == "gull" then
       sp = now < p.peck and S.peck or S.gull
+    elseif p.kind == "boat" then
+      if p.beached then sp = S.beached
+      else sp = (now // 700 + p.phase) % 2 == 0 and S.boat1 or S.boat2 end
     else
       sp = S[p.kind]
     end
-    list[#list + 1] = {x = p.x, y = p.y, sprite = sp, flip = p.flip}
+    local floats = p.kind == "boat" and not p.beached
+    list[#list + 1] = {x = p.x, y = p.y, sprite = sp, flip = p.flip, float = floats,
+                       alt = floats and (now // 700 + p.phase) % 2 or nil}
+  end
+  for _, c in ipairs(life) do
+    if #list >= 32 then break end
+    list[#list + 1] = {x = c.x, y = c.y, sprite = c.sprite, flip = c.flip, float = c.float,
+                       alt = c.alt and math.max(0, math.floor(c.alt + 0.5)) or nil}
   end
   return list
+end
+
+-- ---------------------------------------------------------------- life
+
+local function count(list, kind)
+  local n = 0
+  for _, c in ipairs(list) do if c.kind == kind then n = n + 1 end end
+  return n
+end
+
+local function plop()
+  if soundOn then synth.note(1, 260 + math.random(0, 60), 70) end
+end
+
+-- Boats: carried toward the shore when a wave lifts them, drawn back a
+-- little as it goes, drifting along; aground where the water is too thin.
+local function sail(dt)
+  for _, p in ipairs(props) do
+    if p.kind == "boat" then
+      local _, d = sandAt(p.x, p.y)
+      local rise = d - (p.lastD or d)
+      p.lastD = d
+      if d < 1 then
+        p.beached = true
+      else
+        if p.beached then p.vy = 0 end
+        p.beached = false
+        p.vy = p.vy + (rise > 0 and rise * 6 or rise * 2.5)
+        p.vy = p.vy * (1 - math.min(1, 1.5 * dt))
+        p.vx = p.vx + (math.random() - 0.5) * dt * 0.8
+        p.vx = math.max(-0.6, math.min(0.6, p.vx))
+        p.x = math.max(1, math.min(W - 2, p.x + p.vx * dt))
+        p.y = math.max(1, math.min(H - 2, p.y + p.vy * dt))
+        if math.abs(p.vx) > 0.1 then p.flip = p.vx < 0 end
+      end
+    end
+  end
+end
+
+local nextFish, nextFly
+local function lively(now, dt)
+  nextFish = nextFish or now + 3000
+  nextFly = nextFly or now + 9000
+  -- A fish jumps out of deep enough water now and then.
+  if now >= nextFish then
+    nextFish = now + math.random(2500, 7000)
+    if count(life, "fish") < 2 then
+      for _ = 1, 15 do
+        local x, y = math.random(3, W - 4), math.random(4, math.floor(H * 0.38))
+        local _, d = terrain.get(x, y)
+        if d > 4 then
+          life[#life + 1] = {kind = "fish", x = x, y = y, float = true, alt = 0, t = 0,
+                             dur = 0.7 + math.random() * 0.4, high = 7 + math.random(0, 6),
+                             flip = math.random() < 0.5, run = 1.2 + math.random()}
+          puff(x, y, 4)
+          break
+        end
+      end
+    end
+  end
+  -- A gull goes by, high over the beach, by day.
+  if now >= nextFly then
+    nextFly = now + math.random(9000, 25000)
+    if not night and count(life, "fly") < 2 then
+      local left = math.random() < 0.5
+      local y = math.random(math.floor(H * 0.3), H - 12)
+      life[#life + 1] = {kind = "fly", x = left and -4 or W + 3, y = y, alt = 80 + math.random(0, 36),
+                         vx = (left and 1 or -1) * (6 + math.random() * 4),
+                         vy = (math.random() - 0.5) * 2, flip = not left, phase = math.random(0, 3),
+                         dropAt = math.random() < 0.7 and math.random(8, W - 8) or nil}
+      startCry(now)
+    end
+  end
+  for k = #life, 1, -1 do
+    local c = life[k]
+    local gone = false
+    if c.kind == "fish" then
+      c.t = c.t + dt
+      local u = c.t / c.dur
+      c.alt = c.high * math.sin(math.pi * math.min(1, u))
+      c.x = c.x + (c.flip and -1 or 1) * c.run * dt
+      c.sprite = u < 0.35 and S.fishup or u < 0.65 and S.fishtop or S.fishdown
+      if u >= 1 then
+        gone = true
+        puff(c.x, c.y, 5)
+      end
+    elseif c.kind == "fly" then
+      c.x = c.x + c.vx * dt
+      c.y = c.y + c.vy * dt
+      c.sprite = (now // 220 + c.phase) % 2 == 0 and S.fly1 or S.fly2
+      if c.dropAt and math.abs(c.x - c.dropAt) < 1 and count(life, "drop") < 2 then
+        c.dropAt = nil
+        life[#life + 1] = {kind = "drop", x = c.x, y = c.y, alt = c.alt - 3, vz = 0,
+                           sprite = S.drop}
+      end
+      gone = c.x < -6 or c.x > W + 5
+    elseif c.kind == "drop" then
+      c.vz = c.vz + 160 * dt
+      c.alt = c.alt - c.vz * dt
+      local s, d = sandAt(c.x, c.y)
+      if c.alt <= s + d then
+        gone = true
+        if d > 0.5 then
+          puff(c.x, c.y, 3)
+        else
+          plop()
+          if count(life, "splat") >= 3 then
+            for _, o in ipairs(life) do  -- the oldest goes (below k: its turn comes)
+              if o.kind == "splat" and o.until_ > 0 then o.until_ = 0; break end
+            end
+          end
+          table.insert(life, {kind = "splat", x = c.x, y = c.y, sprite = S.splat,
+                              flip = math.random() < 0.5, until_ = now + 90000})
+          if s > SEA_LEVEL + 14 then say("Splat! Right on the castle")
+          elseif (c.x - cx) ^ 2 + (c.y - cy) ^ 2 < 9 then say("Splat! That was close") end
+        end
+      end
+    elseif c.kind == "splat" then
+      local _, d = sandAt(c.x, c.y)
+      gone = d > 0.3 or now > c.until_
+    end
+    if gone then table.remove(life, k) end
+  end
 end
 
 -- What the sea does to the things: flags and torches fall with the sand
@@ -601,6 +743,9 @@ while not quit do
     elseif tool == "wall" then
       if pressed then wallTop = highest(cx, cy, size) + 7 end
       raise(cx, cy, math.max(1, size * 0.6), wallTop or 20)
+    elseif pressed and tool == "boat" then
+      local _, d = sandAt(cx, cy)
+      if d < 1.5 then say("A boat needs deeper water") else place("boat", cx, cy) end
     elseif pressed and (tool == "shell" or tool == "flag" or tool == "torch") then
       place(tool, cx, cy)
       if tool == "torch" then updateEmbers() end
@@ -609,6 +754,13 @@ while not quit do
       if k then
         table.remove(props, k)
         updateEmbers()
+      else
+        for j, c in ipairs(life) do
+          if c.kind == "splat" and (c.x - cx) ^ 2 + (c.y - cy) ^ 2 <= math.max(2, size) ^ 2 then
+            table.remove(life, j)
+            break
+          end
+        end
       end
     end
   end
@@ -662,6 +814,8 @@ while not quit do
     updateEmbers()
   end
   gulls(now, dt, cx, cy)
+  sail(dt)
+  lively(now, dt)
   cries(now)
 
   local status

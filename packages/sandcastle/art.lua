@@ -1,6 +1,6 @@
 -- sandcastle.art: the props' colors and sprites (termina.terrain.sprites).
 -- A sprite is drawn as rows of characters: "." clear, "1" to "9" and "a"
--- to "g" the props colors 1 to 16. Its foot (the dot that stands on the
+-- to "z" the props colors 1 to 35. Its foot (the dot that stands on the
 -- sand) is x, y, by default the middle of its last row.
 local M = {}
 
@@ -21,6 +21,10 @@ M.COLORS = {
   0xF2C23E, -- e beak
   0x3456C8, -- f blue flag
   0x1C2C74, -- g blue flag's shade
+  0xB4DCEC, -- h fish
+  0x4E6E98, -- i fish's back
+  0x8E5A34, -- j hull
+  0xE4E0D4, -- k sail's shade
 }
 -- Colors that the night does not darken: the flames.
 M.GLOW = {9, 10}
@@ -32,7 +36,7 @@ local function sprite(rows, x, y)
     local row = rows[r]
     for c = 1, w do
       local ch = row:sub(c, c)
-      local v = ch == "." and 0 or tonumber(ch, 17) or 0
+      local v = ch == "." and 0 or tonumber(ch, 36) or 0
       px[#px + 1] = string.char(v)
     end
   end
@@ -160,6 +164,82 @@ add("peck", sprite{
   "cbbbbb.",
   ".cccbde",
   "..d.d..",
+})
+
+-- The boat: rocking on the water, then lying on the sand.
+add("boat1", sprite{
+  "....1......",
+  "....11.....",
+  "....1k1....",
+  "....1k11...",
+  "....1kk11..",
+  "....6......",
+  "j7777777777",
+  ".jjjjjjjjj.",
+  "..jjjjjjj..",
+})
+add("boat2", sprite{
+  "...1.......",
+  "...11......",
+  "...1k1.....",
+  "...1k11....",
+  "...1kk11...",
+  "....6......",
+  "77777777j..",
+  ".jjjjjjjjj.",
+  "..jjjjjjjj.",
+})
+add("beached", sprite{
+  "......1....",
+  ".....11....",
+  "....1k1....",
+  "...1k11....",
+  "..6........",
+  "77777777j..",
+  ".jjjjjjjjjj",
+})
+-- A fish jumping: going up, at the top, coming down.
+add("fishup", sprite({
+  "....h",
+  "...hd",
+  "..hi.",
+  ".ii..",
+  "i.i..",
+}, 1, 4))
+add("fishtop", sprite{
+  "i.hhh.",
+  ".ihhhd",
+  "i.iii.",
+})
+add("fishdown", sprite({
+  "i.i..",
+  ".ii..",
+  "..hi.",
+  "...hd",
+  "....h",
+}, 1, 4))
+-- A gull going by, wings up and down.
+add("fly1", sprite{
+  "dc.........cd",
+  ".cc.......cc.",
+  "..cbb...bbc..",
+  "....bbbbbde..",
+})
+add("fly2", sprite{
+  "....bbbbbde..",
+  "..cbb...bbc..",
+  ".cc.......cc.",
+  "dc.........cd",
+})
+-- What it drops, and where that lands.
+add("drop", sprite{
+  "b",
+  "b",
+})
+add("splat", sprite{
+  ".b..b",
+  "bbcbb",
+  ".bb..",
 })
 
 M.SPRITES = list

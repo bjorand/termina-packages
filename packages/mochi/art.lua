@@ -257,34 +257,42 @@ local function newStore(info, mapBytes)
   -- The same pixels with another foot.
   function S.again(c, ax, ay, at) return entry(c, ax, ay, c.w, at, 0) end
 
-  -- Sets of sprites that take turns in the same room, for things never
-  -- shown together: sets[name] is a list of {canvas, ax, ay, w}. Returns
-  -- their ids, and the function show(iso, name) that loads a set (and,
-  -- without arguments, tells which one is there).
+  -- Sets of sprites that take turns in the same room, and under the same
+  -- ids, for things never shown together: sets[name] is a list of {canvas,
+  -- ax, ay, w}. Returns their ids, and the function show(iso, name) that
+  -- loads a set (and, without arguments, tells which one is there).
   function S.share(sets)
-    local ids, big, turns, shown = {}, 0, {}, nil
+    local ids, big, most, turns, shown = {}, 0, 0, {}, nil
     for name, list in pairs(sets) do
-      local t = {n = 0, flags = {}, at = {}}
+      local t = {n = 0}
       for i, e in ipairs(list) do
-        local data, flags = pixels(e[1], e[4] or e[1].w)
-        t[i], t.at[i], t.flags[i], t.n = data, t.n, flags, t.n + #data
+        local w = e[4] or e[1].w
+        local data, flags = pixels(e[1], w)
+        t[i], t.n = data, t.n + #data
+        t[-i] = {w, e[1].h, e[2], e[3], t.n - #data, flags}
+        e[1] = nil  -- a canvas is big
       end
-      turns[name], big = t, max(big, t.n)
+      collectgarbage()
+      turns[name], big, most = t, max(big, t.n), max(most, #list)
     end
     local base, reg = room(big)
     reg.blobs[#reg.blobs + 1] = string.rep("\0", big)
-    for name, list in pairs(sets) do
-      local t = turns[name]
+    local slots = {}
+    for i = 1, most do slots[i] = S.slot() end
+    for name, t in pairs(turns) do
       ids[name] = {}
-      for i, e in ipairs(list) do
-        ids[name][i] = entry(e[1], e[2], e[3], e[4] or e[1].w, base + t.at[i], t.flags[i])
-      end
-      turns[name] = table.concat(t)
+      t.data = table.concat(t)
+      for i = 1, #t do ids[name][i], t[i] = slots[i], t[-i] end  -- only the entries stay
     end
     return ids, function(iso, name)
       if name and shown ~= name then
         shown = name
-        iso.load(turns[name], base)
+        local t = turns[name]
+        iso.load(t.data, base)
+        for i = 1, #t do
+          local e = t[i]
+          S.set(iso, slots[i], e[1], e[2], e[3], e[4], base + e[5], e[6])
+        end
       end
       return shown
     end
@@ -813,11 +821,11 @@ function M.build(info, mapBytes, stage)
     end
     return moved[key]
   end
-  -- The icons of the two pages take turns; so do the hats.
-  local more, acts, hats, arrow = things.draw(canvas, drawn, C)
+  -- The icons of the pages take turns; so do the hats.
+  local more, acts, hats, arrow, games = things.draw(canvas, drawn, C)
   local needs = {}
   for i, rows in ipairs(ICONS) do needs[i] = {drawn(rows), 10, 8} end
-  A.icon, A.showIcons = S.share {needs, more}
+  A.icon, A.showIcons = S.share {needs, more, games}
   A.hat, A.showHat = S.share(hats)
   A.arrow = add(arrow, 5, 5)
   A.pips = {}
@@ -1077,6 +1085,7 @@ function M.build(info, mapBytes, stage)
   A.cake, A.candle, A.blown = ids.party[1], ids.party[2], ids.party[3]
   A.duck, A.duckling, A.balloon = {ids.visit[1], ids.visit[2]}, ids.visit[3], ids.visit[4]
   A.ball, A.box, A.lid, A.rainbow = ids.play[1], ids.gift[1], ids.gift[2], ids.rain[1]
+  A.mushroom, A.bottle, A.dizzy = {ids.forage[1], ids.forage[2], ids.forage[3]}, ids.forage[4], ids.forage[5]
   A.tub, A.foam = ids.bath[1], ids.bath[2]
   A.food = {}
   for i = 1, #eat, 3 do A.food[#A.food + 1] = {ids.eat[i], ids.eat[i + 1], ids.eat[i + 2]} end

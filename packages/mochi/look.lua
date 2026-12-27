@@ -29,6 +29,9 @@ local HOURS = {
   {24, {0x181c4a, 0x2c3674, 0x5a609c}, {42, 46, 80}, 1},
 }
 
+-- After a bad mushroom.
+local SICK = {0x3c8a44, 0x5cb450, 0x88d468, 0xb0ec90}
+
 local function mix(a, b, t)
   local out = 0
   for s = 16, 0, -8 do
@@ -56,10 +59,11 @@ end
 local function c565(c) return (c >> 19 & 31) << 11 | (c >> 10 & 63) << 5 | (c >> 3 & 31) end
 
 -- The two sets of colors for this hour. sleep (0 to 1) brings the night in,
--- whatever the hour; twinkle (0 to 1) moves the stars; flash whitens all.
+-- whatever the hour; twinkle (0 to 1) moves the stars; flash whitens all;
+-- sick (0 to 1) turns the fur green.
 -- Returns the plain set, the night set (128 colors as the card stores them)
 -- and whether it is dark enough for the lamps.
-function M.colors(art, fur, hour, sleep, twinkle, flash)
+function M.colors(art, fur, hour, sleep, twinkle, flash, sick)
   local sky, tint, stars = at(hour)
   if sleep > 0 then
     local s2, t2, st2 = at(23)
@@ -72,7 +76,7 @@ function M.colors(art, fur, hour, sleep, twinkle, flash)
   local C, n = art.C, art.SKY
   local base = {}
   for i, c in ipairs(art.BASE) do base[i] = c end
-  for i = 1, 4 do base[C.fur1 + i - 1] = M.FURS[fur][i] end
+  for i = 1, 4 do base[C.fur1 + i - 1] = mix(M.FURS[fur][i], SICK[i], sick or 0) end
   local own = {}  -- colors the tint leaves alone
   for i = 0, n - 1 do
     local p = i * 2 / (n - 1)

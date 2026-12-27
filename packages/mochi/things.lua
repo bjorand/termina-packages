@@ -199,6 +199,16 @@ local DUCKLING = {
   ".kkkkkkk..",
   "...y.y....",
 }
+local DIZZY = {
+  ".kkkkk...",
+  "k.....k..",
+  "k..kk..k.",
+  "k.k..k.k.",
+  "k.k.kk.k.",
+  "k..k...k.",
+  ".k....k..",
+  "..kkkk...",
+}
 local CANDLE = {
   "..y..",
   ".yYy.",
@@ -273,7 +283,42 @@ function M.draw(canvas, drawn, C)
   tier(15, 2, 34, 12)
   for i = 0, 5 do cake:rect(11 + 8 * i, 25, 2, 2, ({C.red2, C.blue2, C.lilac1})[i % 3 + 1]) end
 
+  -- Mushrooms, in the two reds that iso.frame can turn into another color:
+  -- with dots, with stripes, and one with a pointed cap.
+  local function mushroom(kind)
+    local c = canvas(32, 30)
+    c:blob(16, 21, 6.5, 8, {C.wall1, C.wall2, C.wall3}, {side = 0.2})
+    c:rect(13, 20, 2, 3, C.eye) c:rect(18, 20, 2, 3, C.eye)
+    for y = 1, 16 do
+      local k = (y - 0.5) / 16
+      local half = kind == 3 and 1 + 12.5 * k ^ 1.3 or 14 * (1 - (1 - k) ^ 2.2) ^ 0.5
+      for x = 0, 31 do
+        local dx = x + 0.5 - 16
+        if dx > -half and dx < half then
+          local shade = y > 14 or dx > half * 0.72
+          local mark = kind == 2 and math.floor(dx / 4 + 0.5) % 2 == 1
+          c:set(x, y, mark and C.white or shade and C.red2 or C.red3)
+        end
+      end
+    end
+    if kind == 1 then
+      for _, d in ipairs {{16, 6, 3}, {8, 11, 2.2}, {24, 11, 2.2}, {16, 14, 1.6}} do
+        c:blob(d[1], d[2], d[3], d[3] * 0.85, {C.white})
+      end
+    end
+    return c:outline(C.ink)
+  end
+  -- A bottle of medicine, its syrup in the same two reds.
+  local bottle = canvas(24, 32)
+  bottle:rect(8, 1, 8, 5, C.wood3) bottle:rect(8, 1, 3, 5, C.wood4)
+  bottle:rect(9, 6, 6, 4, C.blue3)
+  bottle:blob(12, 20, 10, 10.5, {C.red2, C.red3, C.red3}, {power = 3.5, side = 0.2})
+  bottle:rect(6, 15, 12, 11, C.white)
+  bottle:rect(11, 17, 2, 7, C.pinkDk) bottle:rect(8, 19, 8, 3, C.pinkDk)
+
   local acts = {
+    forage = {{mushroom(1), 16, 28}, {mushroom(2), 16, 28}, {mushroom(3), 16, 28},
+              {bottle:outline(C.ink), 12, 30}, {drawn(DIZZY), 4, 4}},
     gift = {{box:outline(C.ink), 15, 20}, {lid:outline(C.ink), 17, 15}},
     rain = {{bow, r - 1, r - 1}},
     visit = {{drawn(DUCK[1]), 9, 14}, {drawn(DUCK[2]), 9, 14}, {drawn(DUCKLING), 5, 8},
@@ -319,7 +364,7 @@ function M.draw(canvas, drawn, C)
     {{drawn(BOW), 9, 5}}, {{party:outline(C.ink), 15, 28}}, {{drawn(LENS), 7, 7}},
     {{straw:outline(C.ink), 27, 18}}, {{magic:outline(C.ink), 21, 29}}, {{drawn(CROWN), 14, 9}},
   }
-  return icons, acts, hats, drawn(ARROW)
+  return icons, acts, hats, drawn(ARROW), {{mushroom(1), 16, 15}}
 end
 
 return M

@@ -222,6 +222,7 @@ local function newStore(info, mapBytes)
   -- them, one after the other from S.rewind(), in the room nothing else took.
   function S.slot()
     S.n = S.n + 1
+    assert(S.n <= 128, "too many sprites")
     S.entries[S.n - 1] = string.rep("\0", 8)
     return S.n - 1
   end
@@ -231,13 +232,26 @@ local function newStore(info, mapBytes)
       S.used, r.at = S.used - (r.at - r.free), r.free
     end
   end
+  function S.pixels(iso, data)
+    local at = room(#data)
+    iso.load(data, at)
+    return at
+  end
+  function S.set(iso, id, w, h, ax, ay, at, flags)
+    iso.load(string.pack("<BBBBI3B", w, h, ax, ay, at, flags),
+             id < 64 and info.map - 8 * (64 - id) or info.sprites64 + 8 * (id - 64))
+  end
   function S.put(iso, id, c, ax, ay, w)
     w = w or c.w
     local data, flags = pixels(c, w)
-    local at = room(#data)
-    iso.load(data, at)
-    iso.load(string.pack("<BBBBI3B", w, c.h, ax, ay, at, flags),
-             id < 64 and info.map - 8 * (64 - id) or info.sprites64 + 8 * (id - 64))
+    S.set(iso, id, w, c.h, ax, ay, S.pixels(iso, data), flags)
+  end
+  -- The pixels of sprite id, anchored elsewhere.
+  function S.anchored(iso, id, ax, ay)
+    local new = S.slot()
+    local w, h, _, _, at, flags = string.unpack("<BBBBI3B", S.entries[id])
+    S.set(iso, new, w, h, ax, ay, at, flags)
+    return new
   end
 
   -- The same pixels with another foot.
@@ -638,7 +652,10 @@ local FLOWERS = {
 -- ---------------------------------------------------------------- build
 
 -- The sizes of Mochi's body: half width, half height, face scale.
-M.ROUND = 4  -- the roundest Mochi gets
+M.ROUND = 10  -- the roundest Mochi gets
+M.PLUMP = 4   -- from there on it is a giant, up to
+M.GIANT = {116, 92}  -- four times the size it was born with
+local FILLS = 8  -- sprites for the inside of a giant
 M.BODY = {{29, 23}, {35, 29}, {41, 34}}
 
 -- Everything the scene needs, for a pet of this stage (0: still an egg).
@@ -786,6 +803,16 @@ function M.build(info, mapBytes, stage)
   local ring = canvas(58, 52):blob(29, 26, 28.5, 25.5, {C.sel}, {power = 6})
   ring:blob(29, 26, 26, 23, {0}, {power = 6})
   A.ring = add(ring, 28, 2, 29)
+  -- Sprite id on the foot dx, dy further from its own; one entry for each.
+  local moved = {}
+  function A.moved(iso, id, dx, dy)
+    local key = id .. " " .. dx .. " " .. dy
+    if not moved[key] then
+      local _, _, ax, ay = string.unpack("<BBBB", S.entries[id])
+      moved[key] = S.anchored(iso, id, ax + dx, ay + dy)
+    end
+    return moved[key]
+  end
   -- The icons of the two pages take turns; so do the hats.
   local more, acts, hats, arrow = things.draw(canvas, drawn, C)
   local needs = {}
@@ -847,26 +874,140 @@ function M.build(info, mapBytes, stage)
   A.body, A.shadow = {}, {}
   for i = 1, 3 do A.body[i] = {id = S.slot()} end
   for i = 1, 2 do A.shadow[i] = S.slot() end
-  local stretched = A.body[3]
+  local squashed, stretched, farShadow = A.body[2], A.body[3], A.shadow[2]
+  A.fill = {}
+  for i = 1, FILLS do A.fill[i] = S.slot() end
+
+  -- The half body of a big Mochi, bx by by: only its outline and its shaded
+  -- edge are pixels. The plain inside is bands of one color, all from the
+  -- same few bytes. Worked out row by row, without a canvas: there is no
+  -- memory for one. Returns what drawMochi needs.
+  local function giant(iso, bx, by)
+    local P, F4 = 2.35, C.fur4
+    local ramp = {F4, C.fur3, C.fur2, C.fur1}
+    local n = 2 * by + 2
+    local half, inner, most = {}, {}, 0
+    for y = 0, n - 1 do
+      local dy = (y - by - 0.5) / by
+      local a = dy > -1 and dy < 1 and math.abs(dy) ^ P or 1
+      local wide = bx * (1 + 0.09 * dy)
+      half[y] = math.floor(wide * (1 - a) ^ (1 / P) + 0.5)
+      local flat = 0.83 - 0.12 * dy - a
+      inner[y] = flat > 0 and math.floor(wide * flat ^ (1 / P)) or 0
+      most = max(most, half[y])
+    end
+    half[-1], half[n] = 0, 0
+    -- The bands: the one above and its mirror below share a sprite. They
+    -- are thinner at the ends, where the body narrows fast.
+    local y0, y1 = 0, n - 1
+    while inner[y0] < 12 do y0 = y0 + 1 end
+    while inner[y1] < 12 do y1 = y1 - 1 end
+    local count = 2 * FILLS - 1
+    local mid = math.ceil((y1 - y0 + 1) / (count - 1.8))
+    local tops, high, y = {}, {}, y0
+    for j = 1, count do
+      local i = math.min(j, count + 1 - j)
+      high[j] = i == 1 and mid * 2 // 5 or i == 2 and mid * 7 // 10 or mid
+      tops[j], y = y, y + high[j]
+    end
+    for j = 1, count do tops[j] = tops[j] - (y - y1) // 2 end  -- what is over, on both sides
+    local widths, cover, solid = {}, {}, 0
+    for i = 1, FILLS do
+      local w = 255
+      for _, j in ipairs {i, count + 1 - i} do
+        for v = tops[j], tops[j] + high[j] - 1 do w = math.min(w, 2 * (inner[v] or 0) - 1) end
+      end
+      widths[i], solid = max(1, w), max(solid, w * high[i])
+    end
+    local solidAt = S.pixels(iso, string.char(F4):rep(solid))
+    local fills = {}
+    for j = 1, count do
+      local i = math.min(j, count + 1 - j)
+      if j == i then S.set(iso, A.fill[i], widths[i], high[i], widths[i] // 2, 0, solidAt, 0) end
+      fills[j] = {A.fill[i], n - 1 - tops[j]}
+      for v = tops[j], tops[j] + high[j] - 1 do cover[v] = widths[i] // 2 end
+    end
+    -- The edge, as run-length rows; column hw - 1 is the middle.
+    local hw = most + 2
+    local rows = {}
+    for y = 0, n - 1 do
+      local h = half[y]
+      local out = max(h + 1, half[y - 1], half[y + 1])  -- with the outline
+      local dy = (y - by - 0.5) / by
+      local a, wide = math.abs(dy) ^ P, bx * (1 + 0.09 * dy)
+      local px, stop = {}, (cover[y] or -1) + 1
+      for u = out - 1, stop, -1 do
+        if u >= h then px[#px + 1] = C.ink
+        else
+          local v = (u / wide) ^ P + a + 0.12 * dy + (bayer(u, y) - 0.5) * 0.05
+          px[#px + 1] = ramp[v > 1.04 and 4 or v > 0.95 and 3 or v > 0.86 and 2 or 1]
+        end
+      end
+      local t = {}
+      local function skip(k)
+        while k > 0 do
+          local m = math.min(k, 128)
+          t[#t + 1] = string.char(m - 1)
+          k = k - m
+        end
+      end
+      skip(hw - out)
+      for i = 1, #px, 100 do
+        local j = math.min(#px, i + 99)
+        t[#t + 1] = string.char(127 + j - i + 1, table.unpack(px, i, j))
+      end
+      skip(stop)
+      rows[y] = table.concat(t)
+    end
+    -- In four pieces, which fit where one would not.
+    local ids = {A.body[1].id, squashed.id, stretched.id, farShadow}
+    local cuts = {0, n // 8, n // 2, n * 7 // 8, n}
+    for i = 1, 4 do
+      local a, b = cuts[i], cuts[i + 1]
+      local offs, pos = {}, 2 * (b - a + 1)
+      for y = a, b - 1 do
+        offs[#offs + 1] = string.pack("<I2", pos)
+        pos = pos + #rows[y]
+      end
+      offs[#offs + 1] = string.pack("<I2", pos)
+      local data = table.concat(offs) .. table.concat(rows, "", a, b - 1)
+      S.set(iso, ids[i], hw, b - a, hw - 1, n - 1 - a, S.pixels(iso, data), 1)
+    end
+    local B = A.body[1]
+    B.h, B.w, B.fills, B.edges = n - 1, bx, fills, ids
+  end
+
   -- Draws the bodies and their shadows for how round Mochi is (0 to
   -- M.ROUND) and sends them to the card: the rest of the art stays there.
+  -- Up to M.PLUMP they are whole sprites, then a giant.
   function A.shape(iso, round)
-    local fx, fy = rx + 2 * round, ry + 2 * round
+    local plump = math.min(round, M.PLUMP)
+    local fx, fy = rx + 2 * plump, ry + 2 * plump
     S.rewind()
     -- Once rounder, it does not stretch (the store has no room either).
     A.body[3] = round < 1 and stretched or A.body[1]
-    for i, d in ipairs {{0, 0}, {2, -3}, round < 1 and {-2, 4} or nil} do
-      local bx, by = fx + d[1], fy + d[2]
-      local w, h = 2 * bx + 7, 2 * by + 3
-      local c = canvas(w, h)
-      c:blob(w / 2, h / 2, bx, by, FUR, {power = 2.35, pear = 0.09})
-      c:blob(w / 2, h * 0.76, bx * 0.55, by * 0.42, {C.fur4}, {over = true})
-      c:outline(C.ink)
-      S.put(iso, A.body[i].id, c, w // 2, h - 2, w // 2 + 1)
-      A.body[i].h, A.body[i].w = h - 2, bx
+    A.body[2] = squashed
+    if round > plump then
+      local k = (round - plump) / (M.ROUND - M.PLUMP)
+      fx = math.floor(fx + (M.GIANT[1] - fx) * k + 0.5)
+      fy = math.floor(fy + (M.GIANT[2] - fy) * k + 0.5)
+      A.body[2] = A.body[1]
+      giant(iso, fx, fy)
+    else
+      for i, d in ipairs {{0, 0}, {2, -3}, round < 1 and {-2, 4} or nil} do
+        local bx, by = fx + d[1], fy + d[2]
+        local w, h = 2 * bx + 7, 2 * by + 3
+        local c = canvas(w, h)
+        c:blob(w / 2, h / 2, bx, by, FUR, {power = 2.35, pear = 0.09})
+        c:blob(w / 2, h * 0.76, bx * 0.55, by * 0.42, {C.fur4}, {over = true})
+        c:outline(C.ink)
+        S.put(iso, A.body[i].id, c, w // 2, h - 2, w // 2 + 1)
+        A.body[i].h, A.body[i].w, A.body[i].fills = h - 2, bx, nil
+      end
     end
-    for i, w in ipairs {2 * fx + 4, 2 * fx - 12} do
-      S.put(iso, A.shadow[i], canvas(w, 9):blob(w / 2, 4.5, w / 2, 4.5, {SHADOW}), w // 2, 4)
+    A.shadow[2] = round > plump and A.shadow[1] or farShadow
+    for i, w in ipairs {fx + 2, round <= plump and fx - 6 or nil} do  -- left halves
+      S.put(iso, A.shadow[i], canvas(w, 9):blob(w, 4.5, w, 4.5, {SHADOW}), w - 1, 4)
     end
   end
   local function part(w, h, brx, bry, ramp, inner)
@@ -933,6 +1074,8 @@ function M.build(info, mapBytes, stage)
   acts.play = {{drawn(ICONS[2]), 10, 8}}
   local ids
   ids, A.showAct = S.share(acts)
+  A.cake, A.candle, A.blown = ids.party[1], ids.party[2], ids.party[3]
+  A.duck, A.duckling, A.balloon = {ids.visit[1], ids.visit[2]}, ids.visit[3], ids.visit[4]
   A.ball, A.box, A.lid, A.rainbow = ids.play[1], ids.gift[1], ids.gift[2], ids.rain[1]
   A.tub, A.foam = ids.bath[1], ids.bath[2]
   A.food = {}

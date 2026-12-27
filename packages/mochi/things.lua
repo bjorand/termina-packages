@@ -152,6 +152,72 @@ local ARROW = {
   "..kkkkkkk..",
 }
 
+local DUCK = {
+  {
+    "...........kkkk...",
+    "..........kwwwwk..",
+    ".........kwwwewk..",
+    ".........kwwwwkkkk",
+    ".........kwwwwyyyk",
+    ".k.......kwwwwkkk.",
+    "kwkkkkkkkwwwwwk...",
+    "kwwwwwwwwwwwwwk...",
+    "kwwwwUUUUwwwwwk...",
+    "kvwwwwUUUUwwwwk...",
+    ".kvwwwwwwwwwwk....",
+    "..kvvwwwwwwvk.....",
+    "...kkkkkkkkk......",
+    ".....yk.yk........",
+    "....yyy.yyy.......",
+  },
+  {
+    "..................",
+    "...........kkkk...",
+    "..........kwwwwk..",
+    ".........kwwwewk..",
+    ".........kwwwwkkkk",
+    ".k.......kwwwwyyyk",
+    "kwkkkkkkkwwwwwkkk.",
+    "kwwwwwwwwwwwwwk...",
+    "kwwwwUUUUwwwwwk...",
+    "kvwwwwUUUUwwwwk...",
+    ".kvwwwwwwwwwwk....",
+    "..kvvwwwwwwvk.....",
+    "...kkkkkkkkk......",
+    "......yy.yk.......",
+    ".....yyy.yyy......",
+  },
+}
+local DUCKLING = {
+  ".....kkk..",
+  "....kYYYk.",
+  "....kYeYkk",
+  ".k..kYYYyk",
+  "kYkkYYYYk.",
+  "kYYYYYYYk.",
+  "kyYYYYYyk.",
+  ".kkkkkkk..",
+  "...y.y....",
+}
+local CANDLE = {
+  "..y..",
+  ".yYy.",
+  ".yYy.",
+  "..Y..",
+  "..k..",
+  ".kPk.",
+  ".kwk.",
+  ".kPk.",
+  ".kwk.",
+  ".kPk.",
+  ".kwk.",
+  ".kPk.",
+  ".kkk.",
+}
+local BLOWN = {
+  ".....", ".....", ".....", ".....", "..k..", ".kPk.", ".kwk.", ".kPk.", ".kwk.", ".kPk.", ".kwk.", ".kPk.", ".kkk.",
+}
+
 -- What the hats are called, in the order they are given; where: on top of
 -- the head (the sprout goes under), on an ear, over the eyes.
 M.HATS = {
@@ -186,9 +252,33 @@ function M.draw(canvas, drawn, C)
       if bands[k] then bow:set(x, y, bands[k]) end
     end
   end
+  local balloon = canvas(21, 42)
+  balloon:blob(10.5, 12.5, 9, 11, {C.red1, C.red2, C.red3, C.red4}, {side = 0.25, pear = -0.12})
+  balloon:rect(9, 24, 3, 2, C.red1)
+  for y = 26, 40 do balloon:set(10 + math.floor(1.5 * math.sin(y / 2.5) + 0.5), y, C.ink) end
+
+  -- The birthday cake: two tiers, icing that drips, a plate.
+  local cake = canvas(64, 34)
+  cake:blob(32, 30, 31, 2.8, {C.blue2, C.blue3, C.white})
+  local function tier(x, y, w, h)
+    cake:rect(x, y, w, h, C.wood4)
+    cake:rect(x + w - 5, y, 5, h, C.wood3)
+    cake:rect(x, y + h // 2, w, 2, C.pinkDk)
+    for i = 0, w - 1 do
+      local drip = 4 + math.floor(1.6 * math.sin(i * 0.9) + 0.5)
+      cake:rect(x + i, y, 1, drip, i > w - 5 and C.pink or C.white)
+    end
+  end
+  tier(7, 14, 50, 16)
+  tier(15, 2, 34, 12)
+  for i = 0, 5 do cake:rect(11 + 8 * i, 25, 2, 2, ({C.red2, C.blue2, C.lilac1})[i % 3 + 1]) end
+
   local acts = {
     gift = {{box:outline(C.ink), 15, 20}, {lid:outline(C.ink), 17, 15}},
     rain = {{bow, r - 1, r - 1}},
+    visit = {{drawn(DUCK[1]), 9, 14}, {drawn(DUCK[2]), 9, 14}, {drawn(DUCKLING), 5, 8},
+             {balloon:outline(C.ink), 10, 13}},
+    party = {{cake:outline(C.ink), 32, 32}, {drawn(CANDLE), 2, 12}, {drawn(BLOWN), 2, 12}},
   }
 
   local party = canvas(30, 32)

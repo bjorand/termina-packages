@@ -316,7 +316,54 @@ function M.draw(canvas, drawn, C)
   bottle:rect(6, 15, 12, 11, C.white)
   bottle:rect(11, 17, 2, 7, C.pinkDk) bottle:rect(8, 19, 8, 3, C.pinkDk)
 
+  -- Archery: a bow that shoots up, an arrow with a sucker for a tip.
+  local bow2 = canvas(68, 24)
+  for x = 2, 65 do
+    local k = (x - 33.5) / 32
+    local y = math.floor(2 + 15 * k * k + 0.5)
+    bow2:rect(x, y, 1, 3, C.wood2) bow2:set(x, y, C.wood4)
+    if x > 4 and x < 63 then bow2:set(x, 19, C.white) end
+  end
+  bow2:rect(29, 1, 10, 5, C.red2) bow2:rect(29, 1, 10, 1, C.red3)
+  local arrowUp = canvas(13, 40)
+  arrowUp:rect(5, 5, 3, 32, C.wood3) arrowUp:rect(5, 5, 1, 32, C.wood4)
+  arrowUp:rect(2, 1, 9, 2, C.red3) arrowUp:rect(3, 3, 7, 2, C.red2)
+  arrowUp:rect(2, 30, 3, 7, C.blue2) arrowUp:rect(8, 30, 3, 7, C.blue2)
+  local function apple()
+    local c = canvas(22, 23)
+    c:blob(7.5, 14, 6.5, 7, {C.red1, C.red2, C.red3, C.red4}, {side = 0.15})
+    c:blob(14, 14, 6.5, 7, {C.red1, C.red2, C.red3}, {side = 0.3})
+    c:rect(10, 3, 2, 6, C.wood1)
+    c:blob(15, 4, 3.5, 2, {C.leaf2, C.leaf3})
+    return c:outline(C.ink)
+  end
+  local dot = canvas(3, 3)
+  dot:rect(0, 0, 3, 3, C.white)
+
+  -- Football: a piece of the net (4 by 2 of them), a post, half of the bar, the ball.
+  local net = canvas(65, 42)
+  for y = 0, 41 do
+    for x = 0, 64 do
+      if x % 13 == 6 and y % 3 == 0 or y % 14 == 13 and x % 3 == 0 then net:set(x, y, C.cloud1) end
+    end
+  end
+  local post = canvas(7, 92)
+  post:rect(1, 1, 5, 90, C.white) post:rect(4, 1, 2, 90, C.cloud1)
+  local bar = canvas(132, 7)
+  bar:rect(0, 1, 132, 5, C.white) bar:rect(0, 4, 132, 2, C.cloud1)
+  bar:rect(0, 0, 132, 1, C.ink) bar:rect(0, 6, 132, 1, C.ink)
+  local function football()
+    local c = canvas(24, 24)
+    c:blob(12, 12, 10.5, 10.5, {C.blue3, C.cloud1, C.white, C.white})
+    for _, d in ipairs {{12, 12, 3.2}, {12, 2.5, 2.4}, {3, 9, 2.2}, {21, 9, 2.2}, {6, 19.5, 2.2}, {18, 19.5, 2.2}} do
+      c:blob(d[1], d[2], d[3], d[3], {C.ink}, {over = true})
+    end
+    return c:outline(C.ink)
+  end
+
   local acts = {
+    archery = {{bow2:outline(C.ink), 34, 20}, {arrowUp:outline(C.ink), 6, 0}, {apple(), 11, 22}, {dot, 1, 1}},
+    goal = {{net, 0, 41}, {post:outline(C.ink), 3, 91}, {bar, 131, 3}, {football(), 12, 12}},
     forage = {{mushroom(1), 16, 28}, {mushroom(2), 16, 28}, {mushroom(3), 16, 28},
               {bottle:outline(C.ink), 12, 30}, {drawn(DIZZY), 4, 4}},
     gift = {{box:outline(C.ink), 15, 20}, {lid:outline(C.ink), 17, 15}},
@@ -364,7 +411,7 @@ function M.draw(canvas, drawn, C)
     {{drawn(BOW), 9, 5}}, {{party:outline(C.ink), 15, 28}}, {{drawn(LENS), 7, 7}},
     {{straw:outline(C.ink), 27, 18}}, {{magic:outline(C.ink), 21, 29}}, {{drawn(CROWN), 14, 9}},
   }
-  return icons, acts, hats, drawn(ARROW), {{mushroom(1), 16, 15}}
+  return icons, acts, hats, drawn(ARROW), {{mushroom(1), 16, 15}, {apple(), 11, 12}, {football(), 12, 12}}
 end
 
 return M

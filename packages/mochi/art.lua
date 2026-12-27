@@ -1086,6 +1086,8 @@ function M.build(info, mapBytes, stage)
   A.duck, A.duckling, A.balloon = {ids.visit[1], ids.visit[2]}, ids.visit[3], ids.visit[4]
   A.ball, A.box, A.lid, A.rainbow = ids.play[1], ids.gift[1], ids.gift[2], ids.rain[1]
   A.mushroom, A.bottle, A.dizzy = {ids.forage[1], ids.forage[2], ids.forage[3]}, ids.forage[4], ids.forage[5]
+  A.bow, A.arrowUp, A.apple, A.dot = ids.archery[1], ids.archery[2], ids.archery[3], ids.archery[4]
+  A.net, A.post, A.bar, A.football = ids.goal[1], ids.goal[2], ids.goal[3], ids.goal[4]
   A.tub, A.foam = ids.bath[1], ids.bath[2]
   A.food = {}
   for i = 1, #eat, 3 do A.food[#A.food + 1] = {ids.eat[i], ids.eat[i + 1], ids.eat[i + 2]} end

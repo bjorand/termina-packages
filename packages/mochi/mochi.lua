@@ -199,10 +199,12 @@ local BUTTONS = {30, 90, 150, 210, 270}
 local BUTTON_Y = 436
 -- The buttons shown: a page of five, the page of games, three things to
 -- choose from in a game, or none.
-local GAMES, CHOICE, NONE = {150}, {90, 150, 210}, {}
+local GAMES, CHOICE, NONE = {90, 150, 210}, {90, 150, 210}, {}
+local FIELD = {}  -- no buttons, and the meadow cleared for a game
 local function panel()
   if pet.stage == 0 or G.state == "name" or G.state == "party" then return NONE end
   if G.state == "forage" then return CHOICE end
+  if G.state == "archery" or G.state == "goal" then return FIELD end
   return G.sel > 10 and GAMES or BUTTONS
 end
 local A         -- the art, for the pet's stage
@@ -262,11 +264,14 @@ local function buildMap()
   end
   A.houseX, A.houseY = stand(A.house, 64, 272)
   stand(A.tree, 248, 264)
-  A.lanternX, A.lanternY = stand(A.lantern, 268, 336)
-  A.signX, A.signY = stand(A.sign, 42, 328)
+  local cleared = panel() == FIELD
+  if not cleared then
+    A.lanternX, A.lanternY = stand(A.lantern, 268, 336)
+    A.signX, A.signY = stand(A.sign, 42, 328)
+  end
   for i, b in ipairs(BEDS) do
     local n = pet.care // GARDEN - (i - 1)
-    if n >= 1 then stand(A.flower[n < 3 and 1 or 2 + (i - 1) % 3], b[1], b[2]) end
+    if n >= 1 and not cleared then stand(A.flower[n < 3 and 1 or 2 + (i - 1) % 3], b[1], b[2]) end
   end
   -- The buttons' plates: each half on a free tile near its place, with an
   -- anchor of its own. Objects, they leave the "people" to what moves.
@@ -535,131 +540,16 @@ local function popBalloon()
   nextSurprise()
 end
 
--- The mushroom game. Mochi thinks of a mushroom: which of the three is the
--- same? After a wrong one it is all green, until it gets the medicine of the
--- color of what it ate; a wrong medicine only tastes bad. Five to find.
-local MUSHROOMS = 5
-local TINTS = {C.red2, C.blue1, C.lilac1, C.glow1, C.leaf2}  -- dark, light next to it
-local function shuffled(t)
-  for i = #t, 2, -1 do
-    local j = random(i)
-    t[i], t[j] = t[j], t[i]
-  end
-  return t
-end
-local function others(n, except)  -- 1 to n, shuffled, without one of them
-  local t = {}
-  for i = 1, n do if i ~= except then t[#t + 1] = i end end
-  return shuffled(t)
-end
-local function phase(name)
-  local g = G.game
-  g.phase, g.t = name, 0
-end
--- Three things to choose from, good among them.
-local function offer(name, good, a, b)
-  local g = G.game
-  g.items, g.good, g.gone, g.pick = shuffled {good, a, b}, good, {}, 2
-  phase(name)
-end
-local function newMushrooms()
-  local g = G.game
-  local kind
-  repeat kind = random(3) until kind ~= g.kind or random(4) == 1
-  local tint = others(#TINTS, g.tint)[1]
-  g.kind, g.tint = kind, tint
-  local kinds, tints = others(3, kind), others(#TINTS, tint)
-  local good = {kind = kind, tint = tint}
-  g.wish = good
-  -- First by color, then by shape, then by both.
-  if g.n == 0 then
-    offer("pick", good, {kind = kind, tint = tints[1]}, {kind = kind, tint = tints[2]})
-  elseif g.n == 1 then
-    offer("pick", good, {kind = kinds[1], tint = tint}, {kind = kinds[2], tint = tint})
-  else
-    offer("pick", good, {kind = kind, tint = tints[1]}, {kind = kinds[1], tint = tint})
-  end
-  beep(79)
-end
-local function choose(i)
-  local g = G.game
-  if g.t < 8 or g.gone[i] then return end
-  if g.phase == "pick" or g.phase == "cure" then
-    g.pick, g.taken = i, g.items[i]
-    phase(g.phase == "pick" and "eat" or "drink")
-    beep(74)
-  end
-end
-local function stepForage()
-  local g = G.game
-  g.t = g.t + 1
-  G.sick = g.ill and min(1, G.sick + 0.04) or max(0, G.sick - 0.04)
-  local t, right = g.t, g.taken == g.good
-  if g.phase == "eat" then
-    if t == 14 or t == 26 then hush(1800, 50) beep(60 + random(4), 40) end
-    if t == 38 then
-      if right then
-        g.n = g.n + 1
-        give("food", 0.4)
-        pet.round = min(art.ROUND, pet.round + 0.15)
-        hearts(4)
-        chime(72, 76, 79, g.n >= MUSHROOMS and 84 or nil)
-        startHop(0, 14)
-        phase("next")
-      else
-        g.ill, g.wish = true, g.taken
-        if snd then synth.note(4, 150, 400) end
-        local tints = others(#TINTS, g.taken.tint)
-        offer("cure", {tint = g.taken.tint}, {tint = tints[1]}, {tint = tints[2]})
-      end
-    end
-  elseif g.phase == "cure" then
-    if t % 22 == 0 then bit(A.bubble[random(2)], G.x + random(61) - 31, GROUND - HEAD, 0, -0.6, 35, 2) end
-  elseif g.phase == "drink" then
-    if t == 10 or t == 18 then beep(55 + t, 60) end  -- glug
-    if t == 28 then
-      if right then
-        g.ill, g.cured = false, true
-        G.flash = 0.4
-        hearts(5)
-        confetti(G.x, GROUND - HEAD)
-        chime(72, 79, 84, 88)
-        startHop(0, 16)
-        phase("next")
-      else
-        g.gone[g.pick] = true
-        repeat g.pick = g.pick % 3 + 1 until not g.gone[g.pick]
-        startHop(0, 5)
-        beep(50, 160)
-        phase("cure")
-        g.yuck = true
-      end
-    end
-  elseif g.phase == "next" and t > 45 then
-    g.cured, g.yuck = nil, nil
-    if g.n >= MUSHROOMS then
-      confetti(G.x, GROUND - HEAD)
-      G.sick = 0
-      done("fun", 2)
-      G.say, G.sayUntil = "Real mushrooms: ask a grown-up first!", G.frame + 150
-    else newMushrooms() end
-  end
-  -- Left alone for a minute: a rest does it good too.
-  if G.frame - G.touched > 25 * 60 then
-    G.sick = 0
-    enter("idle")
-  end
-end
-
-local ACTIONS = {"eat", "play", "bath", "sleep", "cuddle", "dance", "hide", "dress", "paint", "rain", "forage"}
+local ACTIONS = {"eat", "play", "bath", "sleep", "cuddle", "dance", "hide", "dress", "paint", "rain", "forage", "archery", "goal"}
+local games
 local function act(i)
   if G.state == "party" then blow() return end
   if G.state == "hide" then
     if i <= 3 then guess(i) end
     return
   end
-  if G.state == "forage" then
-    if i <= 3 then choose(i) end
+  if games.step[G.state] then
+    if i <= 3 then games.pick(i) end
     return
   end
   G.sel = i
@@ -711,7 +601,9 @@ local function act(i)
   end
   G.hop = nil
   enter(a)
-  if a == "eat" or a == "bath" or a == "play" or a == "rain" or a == "forage" then A.showAct(iso, a) end
+  if a == "eat" or a == "bath" or a == "play" or a == "rain" or games.start[a] then
+    A.showAct(iso, a)
+  end
   if a == "eat" then
     G.food = G.food % #A.food + 1
     beep(76)
@@ -733,10 +625,7 @@ local function act(i)
     G.hide = {pick = 2, n = 0}
     hideAway()
     chime(84, 79, 76)
-  elseif a == "forage" then
-    G.game, G.lookX = {n = 0}, 0
-    chime(72, 76, 79)
-    newMushrooms()
+  elseif games.start[a] then games.start[a]()
   elseif a == "rain" then
     G.rainbow = 0
     hush(5000, 400)
@@ -749,6 +638,18 @@ local function done(need, v)
   save()
   enter("idle")
 end
+
+-- What the games of the third page use of all this.
+local hue
+local words = {G = G, HOME_X = HOME_X, GROUND = GROUND, C = C, art = art, enter = enter, give = give,
+               done = done, startHop = startHop, confetti = confetti, hearts = hearts, bit = bit,
+               hue = function(h) return hue(h) end, beep = beep, hush = hush, chime = chime, random = random}
+games = require "mochi.games" (setmetatable({}, {__index = function(_, k)
+  if k == "pet" then return pet elseif k == "A" then return A elseif k == "HEAD" then return HEAD end
+  local v = words[k]
+  if v == nil then v = _G[k] end
+  return v == nil and error("mochi: the games have no " .. k, 2) or v
+end}))
 
 -- ---------------------------------------------------------------- step
 
@@ -795,7 +696,7 @@ local function step()
     if h.t >= 17 then G.hop = nil end
   end
   local room = max(0, 34 - max(0, A.body[1].w - 49) * 0.6)
-  G.x = max(HOME_X - room, min(HOME_X + room, G.x))
+  if G.state ~= "goal" then G.x = max(HOME_X - room, min(HOME_X + room, G.x)) end
   G.blink = G.blink - 1
   if G.blink < -3 then G.blink = 40 + random(90) end
 
@@ -963,7 +864,7 @@ local function step()
         else hideAway() end
       end
     elseif h.t % 55 == 15 then hush(2600, 40) beep(86, 40) end
-  elseif G.state == "forage" then stepForage()
+  elseif games.step[G.state] then games.step[G.state]()
   elseif G.state == "rain" then
     if t % 9 == 0 and t < 130 then hush(4000 + random(3000), 40) end
     if t == 140 then
@@ -991,6 +892,8 @@ local function drawMochi()
   local x, y, st, t = G.x, GROUND, G.state, G.t
   local asleep = st == "sleep"
   local game = st == "forage" and G.game
+  local bow, keeper = st == "archery" and G.game, st == "goal" and G.game
+  if bow and bow.phase == "ouch" and bow.t < 14 then x = x + (bow.t % 4 < 2 and 2 or -2) end
   if game and game.ill then x = x + 2 * sin(G.frame / 6) end  -- its head is spinning
   -- The body's shape: it breathes; a hop squashes, stretches, lands.
   local shape, up = 1, 0
@@ -1012,6 +915,18 @@ local function drawMochi()
   y = y - up
   local big = B.fills ~= nil
   local top = y - B.h + (big and shape == 2 and 1 or 0)
+  -- Rolling over: what is on the body goes round it, a whole turn.
+  local body, spin = put, keeper and keeper.roll
+  local put = put
+  if spin then
+    local plain, a = put, 2 * pi * spin.t / 10 * (spin.to > spin.from and 1 or -1)
+    local rx, ry, cy = B.w, B.h / 2, y - B.h / 2
+    local co, si = math.cos(a), sin(a)
+    function put(id, px, py, ...)
+      local u, v = (px - x) / rx, (py - cy) / ry
+      plain(id, x + (u * co - v * si) * rx, cy + (u * si + v * co) * ry, ...)
+    end
+  end
   local droop = asleep and 3 or 0
   local swing = G.hop and (shape == 3 and 3 or -1) or 0
   -- Behind: the ears; then the body, the feet, the paws.
@@ -1022,11 +937,11 @@ local function drawMochi()
   put(A.ear, x - ex, ey)
   put(A.ear, x + ex, ey, true)
   if big then
-    for _, f in ipairs(B.fills) do put(f[1], x, y - f[2]) end
+    for _, f in ipairs(B.fills) do body(f[1], x, y - f[2]) end
   end
   for _, id in ipairs(B.edges and big and B.edges or {B.id}) do
-    put(id, x, y)
-    put(id, x, y, true)
+    body(id, x, y)
+    body(id, x, y, true)
   end
   if st ~= "bath" then
     local fx = B.w * (big and 0.3 or 0.46)
@@ -1040,11 +955,12 @@ local function drawMochi()
   if asleep or G.blink <= 0 then eyes = "blink" end
   if st == "cuddle" or st == "bath" or st == "dance" or st == "gift" and t > 66 or st == "rain" or st == "party" or (st == "idle" and t < 40 and G.frame > 60 and not G.fresh)
      or (st == "play" and up > 2) then eyes = "happy" end
-  if game and game.phase == "next" then eyes = "happy" end
+  if game and game.phase == "next" or keeper and keeper.phase == "saved" or bow and bow.phase == "hit" then eyes = "happy" end
+  if bow and (bow.phase == "fly" or bow.phase == "ouch") then eyes = "blink" end
   local mouth = "smile"
   if game and (game.phase == "eat" or game.phase == "drink") then
     mouth = game.t < 10 and "oh" or game.t % 8 < 4 and "open" or "small"
-  elseif game and game.ill then mouth = "oh"
+  elseif game and game.ill or bow and bow.phase == "ouch" or keeper and keeper.phase == "goal" then mouth = "oh"
   elseif asleep then mouth = "small"
   elseif st == "eat" then mouth = t < 14 and "oh" or t % 8 < 4 and "open" or "small"
   elseif st == "gift" and t < 66 then mouth = "oh"
@@ -1059,7 +975,9 @@ local function drawMochi()
   local worn = st == "party" and 2 or pet.hat  -- a party hat for everyone
   local hat = things.HATS[worn]
   local where = hat and hat[2]
-  if where ~= "top" then put(A.sprout, x, top + 1) end
+  -- The place is taken, or it would fall off.
+  if spin or bow and where == "top" then hat, where = nil, nil end
+  if where ~= "top" and not bow then put(A.sprout, x, top + 1) end
   if hat then
     A.showHat(iso, worn)
     local id = A.hat[worn][1]
@@ -1089,7 +1007,7 @@ local function drawMochi()
       local x0, y0 = CHOICE[game.pick], BUTTON_Y + 41
       put(it.kind and A.mushroom[it.kind] or A.bottle, x0 + (x - x0) * k,
           y0 + (fy + 40 - y0) * k - (k == 1 and game.t % 8 < 4 and 2 or 0), false, k < 1 and PANEL or NEAR,
-          nil, TINTS[it.tint])
+          nil, games.TINTS[it.tint])
     end
   elseif st == "eat" then
     pl, pr = min(pl, fy + 14), min(pr, fy + 14)
@@ -1139,8 +1057,23 @@ local function drawMochi()
     put(A.bubble[1], x + 34, top - 2)
     put(A.bubble[2], x + 43, top - 13)
     put(A.cloud, x + 62, top - 36 + up)
-    put(A.mushroom[w.kind], x + 62, top - 24 + up, false, NEAR, nil, TINTS[w.tint])
+    put(A.mushroom[w.kind], x + 62, top - 24 + up, false, NEAR, nil, games.TINTS[w.tint])
   end
+  if bow then
+    local dy = bow.phase == "aim" and -max(0, 12 - bow.t) ^ 2 * 1.5 or 0
+    if bow.phase ~= "hit" then put(A.apple, x, top + 4 + dy)
+    elseif bow.t < 40 then
+      put(A.apple, x + bow.t * 2, top + 4 - bow.t * 9 + bow.t * bow.t * 0.35)
+    end
+    local flying = bow.phase == "fly" or bow.phase == "ouch"
+    if flying then put(A.arrowUp, bow.x, bow.y)
+    elseif bow.phase == "aim" then
+      put(A.arrowUp, bow.bow or HOME_X, games.BOW_Y - 32)
+      for i = 1, 4 do put(A.dot, bow.bow or HOME_X, games.BOW_Y - 32 - 12 * i - G.frame % 12) end
+    end
+    put(A.bow, bow.bow or HOME_X, games.BOW_Y)
+  end
+  if keeper then put(A.football, keeper.bx or HOME_X, keeper.by or games.SPOT_Y) end
   -- What Mochi would like, in a thought.
   if st == "idle" and G.sel <= 5 and t > 60 and not G.hop and not G.sur then
     local low, least = nil, 2
@@ -1204,8 +1137,8 @@ local function scene(hour)
     put(A.cloud, c.x, c.y, false, FAR)
   end
   if G.state == "hide" then ears() end
-  put(A.mark, A.signX, A.signY - 7, false, NEAR, pet.name ~= "" and pet.name or nil)
-  if pet.name ~= "" then put(A.mark, A.signX, A.signY + 9, false, NEAR, ageText()) end
+  if G.panel ~= FIELD then put(A.mark, A.signX, A.signY - 7, false, NEAR, pet.name ~= "" and pet.name or nil) end
+  if pet.name ~= "" and G.panel ~= FIELD then put(A.mark, A.signX, A.signY + 9, false, NEAR, ageText()) end
   local sur = G.sur
   if sur and A.showAct() == "visit" then
     if sur.kind == "balloon" then put(A.balloon, sur.x, sur.y)
@@ -1229,6 +1162,13 @@ local function scene(hour)
       flutter.y = 296 + 30 * sin(f / 97) + 8 * sin(f / 11) - 20 * s
       put(A.butterfly[f // 4 % 2 + 1], flutter.x, flutter.y)
     end
+    if G.state == "goal" then
+      for i = 0, 7 do put(A.net, 20 + 65 * (i % 4), GROUND - 4 - 42 * (i // 4)) end
+      put(A.post, 19, GROUND - 2)
+      put(A.post, 281, GROUND - 2)
+      put(A.bar, 150, GROUND - 92)
+      put(A.bar, 150, GROUND - 92, true)
+    end
     if G.state ~= "hide" then drawMochi()
     else
       -- A heart over the place picked.
@@ -1248,10 +1188,10 @@ local function scene(hour)
       if not g.gone[i] and (choosing or g.pick ~= i) then
         put(it.kind and A.mushroom[it.kind] or A.bottle, x,
             BUTTON_Y + 41 - (choosing and g.pick == i and G.frame % 30 < 15 and 1 or 0), false, PANEL,
-            nil, TINTS[it.tint])
+            nil, games.TINTS[it.tint])
       end
     end
-  elseif G.panel ~= NONE then
+  elseif #G.panel > 0 then
     local page = (G.sel - 1) // 5
     A.showIcons(iso, page + 1)
     -- The arrows to the other pages.
@@ -1274,7 +1214,7 @@ local function scene(hour)
 end
 
 local HELP = {"Feed", "Play ball", "Bath time", "Good night", "Cuddle",
-              "Dance", "Hide and seek", "Dress up", "Paint", "Rain", "Mushrooms"}
+              "Dance", "Hide and seek", "Dress up", "Paint", "Rain", "Mushrooms", "Bow and apple", "Goalkeeper"}
 local function status()
   if G.state == "egg" then
     return ({[0] = "An egg! Press Space to keep it warm", "It moved...", "Something is in there",
@@ -1294,15 +1234,7 @@ local function status()
   elseif G.state == "hide" then
     if G.hide.found then return "Found! " .. G.hide.n .. "/3" end
     return "Where is " .. n .. "?   < > then Space"
-  elseif G.state == "forage" then
-    local g = G.game
-    if g.phase == "pick" then return "Find the same one!  < > Space   " .. g.n .. "/" .. MUSHROOMS
-    elseif g.phase == "eat" then return "Munch, munch..."
-    elseif g.phase == "drink" then return "Glug, glug..."
-    elseif g.phase == "cure" then
-      return g.yuck and "Yuck! Try another medicine" or "Sick! Medicine of the same color?"
-    end
-    return g.cured and "All better!" or "Yummy!   " .. g.n .. "/" .. MUSHROOMS
+  elseif games.step[G.state] then return games.status()
   elseif G.state == "party" then
     if G.blown then return "Hurray! " .. n .. " is " .. count(G.years, "year") .. " old!" end
     return G.t < 90 and "Happy birthday " .. n .. "!" or "Blow the candles! Space"
@@ -1330,7 +1262,8 @@ local function light(hour)
   lights = {}
   if not G.dark then return end
   local function lamp(x, y, r) lights[#lights + 1] = {x = floor(x) + CAMX, y = floor(y) + CAMY, r = floor(r)} end
-  lamp(A.lanternX, A.lanternY - 32, 58 + 2 * sin(G.frame / 9))
+  if panel() == FIELD then lamp(HOME_X, games.BOW_Y - 20, 120)
+  else lamp(A.lanternX, A.lanternY - 32, 58 + 2 * sin(G.frame / 9)) end
   lamp(A.houseX + 19, A.houseY - 20, 26)
   if G.state ~= "hide" then lamp(G.x, GROUND - max(30, HEAD / 2), max(68, A.body and A.body[1].w and A.body[1].w * 1.65 or 0) - 6 * G.sleep) end
   for _, x in ipairs(panel()) do lamp(x, BUTTON_Y + 23, 23) end
@@ -1376,7 +1309,7 @@ local led = termina.led
 local ledBefore = led and {led.get()}
 local ledNow, ledSent = {0, 0, 0}, nil
 
-local function hue(h)  -- 0 to 1
+function hue(h)  -- 0 to 1
   local function part(o)
     local v = math.abs((h + o) % 1 * 6 - 3) - 1
     return 255 * max(0, min(1, v))
@@ -1395,10 +1328,7 @@ local function glow()
   if st == "dance" or st == "party" and G.blown or G.sur and st == "idle" or G.rainbow > 0 and st == "idle" or st == "gift" and t >= 68
      or st == "hide" and G.hide.found then
     c, k = hue(G.frame / (st == "idle" and 150 or 45)), 0.45
-  elseif st == "forage" then
-    if G.game.ill then c, k = {40, 255, 0}, 0.2 + 0.15 * sin(G.frame / 6)
-    elseif G.game.phase == "next" then c, k = {255, 170, 40}, 0.5
-    else c = {255, 90, 20} end
+  elseif games.step[st] then c, k = games.led(k)
   elseif st == "gift" then c, k = {255, 190, 40}, t % 10 < 5 and 0.45 or 0.1
   elseif st == "party" then c, k = {255, 120, 10}, 0.3 + random(20) / 100  -- candlelight
   elseif st == "rain" then c, k = {20, 90, 255}, 0.15 + random(25) / 100
@@ -1469,7 +1399,7 @@ end
 local function press()
   if G.state == "egg" then warm()
   elseif G.state == "hide" then guess(G.hide.pick)
-  elseif G.state == "forage" then choose(G.game.pick)
+  elseif games.step[G.state] then games.press()
   elseif G.state == "idle" and G.sur and G.sur.kind == "balloon" then popBalloon()
   else act(G.sel) end
 end
@@ -1489,9 +1419,7 @@ local function handle(e)
     if snd and not music then synth.clear() synth.off() end
   elseif hiding and (k == "left" or k == "right") then
     G.hide.pick = max(1, min(3, G.hide.pick + (k == "left" and -1 or 1)))
-  elseif G.state == "forage" and (k == "left" or k == "right") then
-    local g = G.game
-    repeat g.pick = (g.pick + (k == "left" and 1 or 3)) % 3 + 1 until not g.gone[g.pick]
+  elseif games.step[G.state] and (k == "left" or k == "right") then games.move(k == "left" and -1 or 1)
   elseif k == "left" then G.sel = (G.sel - 2) % #ACTIONS + 1
   elseif k == "right" then G.sel = G.sel % #ACTIONS + 1
   elseif k == "enter" or k == "space" or k == "up" or ch == " " or ch == "\n" or ch == "\r" then press()
@@ -1501,11 +1429,12 @@ local function handle(e)
     local page = (G.sel - 1) // 5
     if hiding then
       if y < 290 then guess(x < 105 and 1 or x < 195 and 2 or 3) end
-    elseif G.panel ~= NONE and y >= BUTTON_Y and y < BUTTON_Y + 50 then
+    elseif #G.panel > 0 and y >= BUTTON_Y and y < BUTTON_Y + 50 then
       for i, cx in ipairs(G.panel) do
         if math.abs(x - cx) < 30 then act(i + (G.panel == CHOICE and 0 or 5 * page)) break end
       end
     elseif G.state == "forage" then return
+    elseif games.step[G.state] then games.pick(x < 105 and 1 or x < 195 and 2 or 3)
     elseif G.state ~= "egg" and y >= BUTTON_Y - 26 and y < BUTTON_Y and (page < 2 and x > 268 or page > 0 and x < 32) then
       G.sel = 5 * (page + (x < 32 and -1 or 1)) + 1
     elseif G.state == "egg" or G.state == "play" or G.state == "party" then press()

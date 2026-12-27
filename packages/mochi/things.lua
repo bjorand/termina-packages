@@ -97,6 +97,23 @@ local ICONS = {
   },
 }
 
+-- The icon of the memory game: two cards, a heart on the one in front.
+local CARDS = {
+  ".kkkkkkk.........",
+  "kllllllkkkkkkkkk.",
+  "klLLLLkwwwwwwwwwk",
+  "klLLLLkwppwwwppwk",
+  "klLLLLkppppwppppk",
+  "klLLLLkpppppppppk",
+  "klLLLLkpppppppppk",
+  "klLLLLkwpppppppwk",
+  "klLLLLkwwpppppwwk",
+  "klLLLLkwwwpppwwwk",
+  "klllllkwwwwpwwwwk",
+  ".kkkkkkwwwwwwwwwk",
+  ".......kkkkkkkkk.",
+}
+
 local BOW = {
   ".kkkk........kkkk.",
   "krrrrkk....kkrrrrk",
@@ -359,18 +376,34 @@ function M.draw(canvas, drawn, C)
   local bar = canvas(132, 7)
   bar:rect(0, 1, 132, 5, C.white) bar:rect(0, 4, 132, 2, C.cloud1)
   bar:rect(0, 0, 132, 1, C.ink) bar:rect(0, 6, 132, 1, C.ink)
-  local function football()
-    local c = canvas(24, 24)
-    c:blob(12, 12, 10.5, 10.5, {C.blue3, C.cloud1, C.white, C.white})
+  local function football(k)
+    local c = canvas(24 * k // 1, 24 * k // 1)
+    c:blob(12 * k, 12 * k, 10.5 * k, 10.5 * k, {C.blue3, C.cloud1, C.white, C.white})
     for _, d in ipairs {{12, 12, 3.2}, {12, 2.5, 2.4}, {3, 9, 2.2}, {21, 9, 2.2}, {6, 19.5, 2.2}, {18, 19.5, 2.2}} do
-      c:blob(d[1], d[2], d[3], d[3], {C.ink}, {over = true})
+      c:blob(d[1] * k, d[2] * k, d[3] * k, d[3] * k, {C.ink}, {over = true})
     end
     return c:outline(C.ink)
   end
 
+  -- Memory: the back of a card, and a card seen from the side; its face is
+  -- a button's plate.
+  local function card(w, edge, fill)
+    local c = canvas(w, 46)
+    local function plate(x, y, pw, ph, color)
+      c:rect(x + 1, y, pw - 2, ph, color) c:rect(x, y + 1, pw, ph - 2, color)
+    end
+    plate(1, 1, w - 2, 44, edge)
+    if fill then plate(4, 4, w - 8, 38, fill) end
+    return c
+  end
+  local back = card(50, C.white, C.lilac1)
+  back:blob(20, 19.5, 6.5, 6, {C.lilac2}) back:blob(30, 19.5, 6.5, 6, {C.lilac2})
+  for i = 0, 11 do back:rect(14 + i, 21 + i, 22 - 2 * i, 1, C.lilac2) end
+
   local acts = {
+    memory = {{back:outline(C.ink), 25, 23}, {card(5, C.lilac2):outline(C.ink), 2, 23}},
     balance = {{bigBall(20), 21, 42}, {star(10, C.glow2, C.glow1), 11, 11}, {star(10, C.plate2, C.plate1), 11, 11}},
-    goal = {{net, 0, 41}, {post:outline(C.ink), 3, 91}, {bar, 131, 3}, {football(), 12, 12}},
+    goal = {{net, 0, 41}, {post:outline(C.ink), 3, 91}, {bar, 131, 3}, {football(1), 12, 12}},
     forage = {{mushroom(1), 16, 28}, {mushroom(2), 16, 28}, {mushroom(3), 16, 28},
               {bottle:outline(C.ink), 12, 30}, {drawn(DIZZY), 4, 4}},
     gift = {{box:outline(C.ink), 15, 20}, {lid:outline(C.ink), 17, 15}},
@@ -418,7 +451,8 @@ function M.draw(canvas, drawn, C)
     {{drawn(BOW), 9, 5}}, {{party:outline(C.ink), 15, 28}}, {{drawn(LENS), 7, 7}},
     {{straw:outline(C.ink), 27, 18}}, {{magic:outline(C.ink), 21, 29}}, {{drawn(CROWN), 14, 9}},
   }
-  return icons, acts, hats, drawn(ARROW), {{mushroom(1), 16, 15}, {bigBall(9), 10, 10}, {football(), 12, 12}}
+  return icons, acts, hats, drawn(ARROW), {{mushroom(1), 16, 15}, {bigBall(9), 10, 10}, {football(0.75), 9, 9},
+                                        {drawn(CARDS), 8, 6}}
 end
 
 return M

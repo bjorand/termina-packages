@@ -260,6 +260,98 @@ local function stepGoal()
   leave()
 end
 
+-- Memory: cards in the sky, face down, two of each picture. Turn two over: the
+-- same, and they stay; not the same, and they turn back. More cards after
+-- each board won. After a few misses in a row Mochi helps: once a card is
+-- up, the other one wiggles.
+local BOARDS = {{3, 2}, {4, 2}, {4, 3}}  -- columns, rows
+local HELP_AFTER = 4
+local function nearest(x, y)  -- the closest card still face down
+  local best, least
+  for i, c in ipairs(G.game.cards) do
+    local d = (c.x - x) ^ 2 + (c.y - y) ^ 2
+    if c.want == 0 and not c.found and (not least or d < least) then best, least = i, d end
+  end
+  return best
+end
+local function turn(i)
+  local g, c = G.game, G.game.cards[i]
+  if g.phase ~= "play" or not c or c.found or c.want == 1 then return end
+  g.pick, c.want = i, 1
+  hush(2500, 30)
+  beep(70 + 2 * c.kind, 90)
+  if not g.first then g.first, g.t = c, 0
+  else
+    g.second = c
+    phase("look")
+  end
+end
+local function stepMemory()
+  local g = G.game
+  g.t = g.t + 1
+  for _, c in ipairs(g.cards) do
+    c.f = c.want > c.f and min(1, c.f + 0.2) or max(c.want, c.f - 0.2)
+    if c.found then c.found = c.found + 1 end
+  end
+  local at = g.cards[g.pick]
+  G.lookX = max(-3, min(3, floor((at.x - HOME_X) / 30 + 0.5)))
+  if g.phase == "look" then
+    local a, b = g.first, g.second
+    if a.kind == b.kind and g.t == 10 then
+      a.found, b.found = 0, 0
+      g.n, g.misses = g.n + 1, 0
+      for _, c in ipairs {a, b} do
+        for i = -1, 1 do bit(A.heart, c.x + 14 * i, c.y, 0, -0.7, 30, 1) end
+      end
+      chime(72, 76, 79, g.n >= g.pairs and 84 or nil)
+      startHop(0, 12)
+    elseif a.kind == b.kind and g.t > 24 then
+      g.first, g.second = nil, nil
+      if g.n >= g.pairs then
+        confetti(HOME_X, 120)
+        phase("won")
+      else
+        g.pick = nearest(at.x, at.y)
+        phase("play")
+      end
+    elseif a.kind ~= b.kind and g.t > 38 then
+      a.want, b.want = 0, 0
+      g.first, g.second = nil, nil
+      g.misses = g.misses + 1
+      beep(64, 60)
+      phase("play")
+    end
+  elseif g.phase == "won" and g.t > 50 then
+    G.board = min(#BOARDS, (G.board or 1) + 1)
+    done("fun", 2)
+    G.say, G.sayUntil = "What a good memory!", G.frame + 100
+  end
+  leave()
+end
+local function helped(c)  -- the card Mochi points at
+  local g = G.game
+  return g.phase == "play" and g.first and g.misses >= HELP_AFTER and g.t > 12
+    and c ~= g.first and c.kind == g.first.kind
+end
+local function toCard(way, down)
+  local g = G.game
+  if g.phase ~= "play" then return end
+  if down then
+    local from = g.cards[g.pick]
+    for i = 1, g.rows - 1 do
+      local row = (from.row + down * i) % g.rows
+      local best, least
+      for j, c in ipairs(g.cards) do
+        local d = math.abs(c.x - from.x)
+        if c.row == row and not c.found and (not least or d < least) then best, least = j, d end
+      end
+      if best then g.pick = best return end
+    end
+  else
+    repeat g.pick = (g.pick - 1 + way) % #g.cards + 1 until not g.cards[g.pick].found
+  end
+end
+
 -- ---------------------------------------------------------------- for mochi.lua
 
 local start = {}
@@ -277,26 +369,49 @@ function start.goal()
   G.game, G.lookX, G.x = {n = 0, lane = 2, phase = "ready", t = 0, to = random(3)}, 0, HOME_X
   chime(67, 67, 72)
 end
+function start.memory()
+  local cols, rows = table.unpack(BOARDS[G.board or 1])
+  local kinds, deck, cards = others(6), {}, {}
+  for i = 1, cols * rows do deck[i] = kinds[(i + 1) // 2] end
+  shuffled(deck)
+  for i, kind in ipairs(deck) do
+    local col, row = (i - 1) % cols, (i - 1) // cols
+    cards[i] = {kind = kind, row = row, x = HOME_X + (col - (cols - 1) / 2) * 60,
+                y = (rows == 3 and 29 or 52) + 53 * row, f = 0, want = 0}
+  end
+  G.game = {n = 0, misses = 0, pairs = cols * rows // 2, rows = rows, cards = cards, pick = 1,
+            page = random(2), phase = "play", t = 0}
+  G.x = HOME_X
+  A.showIcons(iso, G.game.page)
+  chime(72, 79, 76, 84)
+end
 
 local M = {TINTS = TINTS, STARS = STARS, STAR_FRAMES = STAR_FRAMES, SPOT_Y = SPOT_Y, start = start,
-           step = {forage = stepForage, balance = stepBalance, goal = stepGoal}}
+           step = {forage = stepForage, balance = stepBalance, goal = stepGoal, memory = stepMemory}}
 
 -- The i-th of three things or places; Space; an arrow key.
 function M.pick(i)
   if G.state == "forage" then choose(i) elseif G.state == "goal" then roll(i)
-  elseif i ~= 2 then lean(i - 2) end
+  elseif G.state == "balance" and i ~= 2 then lean(i - 2) end
 end
 function M.press()
-  if G.state == "forage" then choose(G.game.pick) end
+  if G.state == "forage" then choose(G.game.pick)
+  elseif G.state == "memory" then turn(G.game.pick) end
 end
-function M.click(x)
+function M.click(x, y)
   if G.state == "goal" then roll(x < 105 and 1 or x < 195 and 2 or 3)
-  elseif G.state == "balance" then lean(x < HOME_X and -1 or 1) end
+  elseif G.state == "balance" then lean(x < HOME_X and -1 or 1)
+  elseif G.state == "memory" then
+    for i, c in ipairs(G.game.cards) do
+      if math.abs(x - c.x) < 29 and math.abs(y - c.y) < 26 then turn(i) end
+    end
+  end
 end
-function M.move(way)
+function M.move(way, down)  -- down: a row down (1) or up (-1), or nil
   local g = G.game
   if G.state == "goal" then roll(g.lane + way)
   elseif G.state == "balance" then lean(way)
+  elseif G.state == "memory" then toCard(way, down)
   elseif G.state == "forage" then
     repeat g.pick = (g.pick - 1 + way) % 3 + 1 until not g.gone[g.pick]
   end
@@ -320,7 +435,40 @@ function M.status()
     if g.phase == "saved" then return "Saved!   " .. g.n .. "/" .. SAVES
     elseif g.phase == "goal" then return "Goal! Next time..." end
     return "< > Roll to the ball!   " .. g.n .. "/" .. SAVES
+  elseif G.state == "memory" then
+    local g = G.game
+    if g.phase == "won" then return "Bravo! All the pairs!"
+    elseif g.phase == "look" and g.t >= 10 then
+      return g.first.kind == g.second.kind and "The same! Yay!" or "Not the same... remember them!"
+    elseif g.first then return g.misses >= HELP_AFTER and "Psst! Look, one is wiggling!" or "Where is the other one?" end
+    return "Turn two cards! Space   " .. g.n .. "/" .. g.pairs
   end
+end
+
+-- The cards: what was found stays in the sky without its card.
+function M.draw(put)
+  local g = G.game
+  for i, c in ipairs(g.cards) do
+    local x, y = c.x, c.y
+    if helped(c) then x = x + 2.5 * sin(g.t / 2) end
+    if i == g.pick and g.phase == "play" then
+      put(A.ring, x, y - 24)
+      put(A.ring, x, y - 24, true)
+    end
+    local shown = c.f > 0.6
+    if not c.found and not shown then put(c.f > 0.3 and A.cardEdge or A.cardBack, x, y)
+    elseif not c.found then
+      put(A.plate, x, y - 24)
+      put(A.plate, x, y - 24, true)
+    elseif c.found < 20 then y = y - 8 * sin(pi * c.found / 20) end
+    if shown then put(c.kind == 6 and A.sun or A.icon[g.page][c.kind], x, y) end
+  end
+end
+-- How Mochi looks at them: happy, surprised, or nil.
+function M.mood()
+  local g = G.game
+  if g.phase == "won" then return "happy" end
+  if g.phase == "look" and g.t >= 10 then return g.first.kind == g.second.kind and "happy" or "oh" end
 end
 
 -- The LED's color and strength.
@@ -335,6 +483,10 @@ function M.led(k)
     if p == "won" or p == "saved" then c, k = hue(G.frame / 45), 0.45
     elseif p == "goal" then c, k = {255, 20, 0}, G.game.t < 12 and 0.6 or 0.15
     else c = st == "goal" and {40, 255, 40} or {255, 150, 0} end
+  elseif st == "memory" then
+    local mood = M.mood()
+    if mood == "happy" then c, k = hue(G.frame / 45), 0.45
+    else c = {150, 60, 255} end
   end
   return c, k
 end

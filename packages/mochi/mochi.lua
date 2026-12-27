@@ -10,6 +10,7 @@
 --   Left/Right and Space (or 1 to 5, or a click on a button):
 --     feed, ball, bath, bed, cuddle; then, on the second page (6 to 0):
 --     dance, hide and seek, dress up, paint, rain and its rainbow
+--     and on the third one the games: mushrooms, balance, goalkeeper, memory
 --   Space or a click in time sends the ball back up
 --   M music on/off    Esc or Q quits (everything is saved)
 --
@@ -199,10 +200,10 @@ local BUTTONS = {30, 90, 150, 210, 270}
 local BUTTON_Y = 436
 -- The buttons shown: a page of five, the page of games, three things to
 -- choose from in a game, or none.
-local GAMES, CHOICE, NONE = {90, 150, 210}, {90, 150, 210}, {}
+local GAMES, CHOICE, NONE = {60, 120, 180, 240}, {90, 150, 210}, {}
 local FIELD = {}  -- no buttons, and the meadow cleared for a game
 local function panel()
-  if pet.stage == 0 or G.state == "name" or G.state == "party" then return NONE end
+  if pet.stage == 0 or G.state == "name" or G.state == "party" or G.state == "memory" then return NONE end
   if G.state == "forage" then return CHOICE end
   if G.state == "balance" or G.state == "goal" then return FIELD end
   return G.sel > 10 and GAMES or BUTTONS
@@ -540,7 +541,7 @@ local function popBalloon()
   nextSurprise()
 end
 
-local ACTIONS = {"eat", "play", "bath", "sleep", "cuddle", "dance", "hide", "dress", "paint", "rain", "forage", "balance", "goal"}
+local ACTIONS = {"eat", "play", "bath", "sleep", "cuddle", "dance", "hide", "dress", "paint", "rain", "forage", "balance", "goal", "memory"}
 local games
 local function act(i)
   if G.state == "party" then blow() return end
@@ -641,7 +642,7 @@ end
 
 -- What the games of the third page use of all this.
 local hue
-local words = {G = G, HOME_X = HOME_X, GROUND = GROUND, C = C, art = art, enter = enter, give = give,
+local words = {G = G, iso = iso, HOME_X = HOME_X, GROUND = GROUND, C = C, art = art, enter = enter, give = give,
                done = done, startHop = startHop, confetti = confetti, hearts = hearts, bit = bit,
                hue = function(h) return hue(h) end, beep = beep, hush = hush, chime = chime, random = random}
 games = require "mochi.games" (setmetatable({}, {__index = function(_, k)
@@ -961,7 +962,9 @@ local function drawMochi()
      or (st == "play" and up > 2) then eyes = "happy" end
   if game and game.phase == "next" or keeper and keeper.phase == "saved"
      or acrobat and (acrobat.phase == "off" or acrobat.phase == "won") then eyes = "happy" end
-  local mouth = "smile"
+  local mood = st == "memory" and games.mood()
+  if mood == "happy" then eyes = mood end
+  local mouth = mood == "oh" and mood or "smile"
   if game and (game.phase == "eat" or game.phase == "drink") then
     mouth = game.t < 10 and "oh" or game.t % 8 < 4 and "open" or "small"
   elseif game and game.ill or keeper and keeper.phase == "goal" then mouth = "oh"
@@ -1101,7 +1104,7 @@ local function scene(hour)
       if y < 262 then put(s, 24 + 252 * p, y, false, FAR) end
     end
   end
-  if G.sleep < 1 then arc(A.sun, 6.5, 13.5, G.sleep) end
+  if G.sleep < 1 and G.state ~= "memory" then arc(A.sun, 6.5, 13.5, G.sleep) end
   local isNight = hour < 6.5 or hour >= 20
   if isNight then arc(A.moon, 20, 10.5, 0)
   elseif G.sleep > 0 then put(A.moon, 214, 60 + (1 - G.sleep) * 160, false, FAR) end
@@ -1128,7 +1131,7 @@ local function scene(hour)
       put(A.ear, s.x + 13, y, true, depth)
     end
   end
-  for _, c in ipairs(clouds) do
+  for _, c in ipairs(G.state == "memory" and {} or clouds) do  -- the cards are there
     c.x = c.x + c.v
     if c.x > W + 40 then c.x = -40 end
     put(A.cloud, c.x, c.y, false, FAR)
@@ -1166,7 +1169,9 @@ local function scene(hour)
       put(A.bar, 150, GROUND - 92)
       put(A.bar, 150, GROUND - 92, true)
     end
-    if G.state ~= "hide" then drawMochi()
+    if G.state ~= "hide" then
+      drawMochi()
+      if G.state == "memory" then games.draw(put) end
     else
       -- A heart over the place picked.
       local s = SPOTS[G.hide.pick]
@@ -1211,7 +1216,7 @@ local function scene(hour)
 end
 
 local HELP = {"Feed", "Play ball", "Bath time", "Good night", "Cuddle",
-              "Dance", "Hide and seek", "Dress up", "Paint", "Rain", "Mushrooms", "Balance", "Goalkeeper"}
+              "Dance", "Hide and seek", "Dress up", "Paint", "Rain", "Mushrooms", "Balance", "Goalkeeper", "Memory"}
 local function status()
   if G.state == "egg" then
     return ({[0] = "An egg! Press Space to keep it warm", "It moved...", "Something is in there",
@@ -1417,6 +1422,7 @@ local function handle(e)
   elseif hiding and (k == "left" or k == "right") then
     G.hide.pick = max(1, min(3, G.hide.pick + (k == "left" and -1 or 1)))
   elseif games.step[G.state] and (k == "left" or k == "right") then games.move(k == "left" and -1 or 1)
+  elseif G.state == "memory" and (k == "up" or k == "down") then games.move(0, k == "up" and -1 or 1)
   elseif k == "left" then G.sel = (G.sel - 2) % #ACTIONS + 1
   elseif k == "right" then G.sel = G.sel % #ACTIONS + 1
   elseif k == "enter" or k == "space" or k == "up" or ch == " " or ch == "\n" or ch == "\r" then press()
@@ -1431,7 +1437,7 @@ local function handle(e)
         if math.abs(x - cx) < 30 then act(i + (G.panel == CHOICE and 0 or 5 * page)) break end
       end
     elseif G.state == "forage" then return
-    elseif games.step[G.state] then games.click(x)
+    elseif games.step[G.state] then games.click(x, y)
     elseif G.state ~= "egg" and y >= BUTTON_Y - 26 and y < BUTTON_Y and (page < 2 and x > 268 or page > 0 and x < 32) then
       G.sel = 5 * (page + (x < 32 and -1 or 1)) + 1
     elseif G.state == "egg" or G.state == "play" or G.state == "party" then press()

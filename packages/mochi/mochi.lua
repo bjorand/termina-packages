@@ -204,7 +204,7 @@ local FIELD = {}  -- no buttons, and the meadow cleared for a game
 local function panel()
   if pet.stage == 0 or G.state == "name" or G.state == "party" then return NONE end
   if G.state == "forage" then return CHOICE end
-  if G.state == "archery" or G.state == "goal" then return FIELD end
+  if G.state == "balance" or G.state == "goal" then return FIELD end
   return G.sel > 10 and GAMES or BUTTONS
 end
 local A         -- the art, for the pet's stage
@@ -540,7 +540,7 @@ local function popBalloon()
   nextSurprise()
 end
 
-local ACTIONS = {"eat", "play", "bath", "sleep", "cuddle", "dance", "hide", "dress", "paint", "rain", "forage", "archery", "goal"}
+local ACTIONS = {"eat", "play", "bath", "sleep", "cuddle", "dance", "hide", "dress", "paint", "rain", "forage", "balance", "goal"}
 local games
 local function act(i)
   if G.state == "party" then blow() return end
@@ -892,8 +892,7 @@ local function drawMochi()
   local x, y, st, t = G.x, GROUND, G.state, G.t
   local asleep = st == "sleep"
   local game = st == "forage" and G.game
-  local bow, keeper = st == "archery" and G.game, st == "goal" and G.game
-  if bow and bow.phase == "ouch" and bow.t < 14 then x = x + (bow.t % 4 < 2 and 2 or -2) end
+  local acrobat, keeper = st == "balance" and G.game, st == "goal" and G.game
   if game and game.ill then x = x + 2 * sin(G.frame / 6) end  -- its head is spinning
   -- The body's shape: it breathes; a hop squashes, stretches, lands.
   local shape, up = 1, 0
@@ -912,19 +911,24 @@ local function drawMochi()
   local shade = A.shadow[up > 6 and 2 or 1]
   put(shade, x, GROUND + 1)
   put(shade, x, GROUND + 1, true)
+  if acrobat then
+    put(A.bigBall, x - 8 * acrobat.lean, GROUND + 2)
+    x, y = x + acrobat.ox, y + acrobat.oy
+  end
   y = y - up
   local big = B.fills ~= nil
   local top = y - B.h + (big and shape == 2 and 1 or 0)
-  -- Rolling over: what is on the body goes round it, a whole turn.
+  -- Rolling over, or leaning: what is on the body goes round it. body()
+  -- draws what does not.
   local body, spin = put, keeper and keeper.roll
-  local put = put
-  if spin then
-    local plain, a = put, 2 * pi * spin.t / 10 * (spin.to > spin.from and 1 or -1)
+  local put, tilt = put, spin and 2 * pi * spin.t / 10 * (spin.to > spin.from and 1 or -1)
+    or acrobat and acrobat.lean or 0
+  if tilt ~= 0 then
     local rx, ry, cy = B.w, B.h / 2, y - B.h / 2
-    local co, si = math.cos(a), sin(a)
+    local co, si = math.cos(tilt), sin(tilt)
     function put(id, px, py, ...)
       local u, v = (px - x) / rx, (py - cy) / ry
-      plain(id, x + (u * co - v * si) * rx, cy + (u * si + v * co) * ry, ...)
+      body(id, x + (u * co - v * si) * rx, cy + (u * si + v * co) * ry, ...)
     end
   end
   local droop = asleep and 3 or 0
@@ -955,12 +959,12 @@ local function drawMochi()
   if asleep or G.blink <= 0 then eyes = "blink" end
   if st == "cuddle" or st == "bath" or st == "dance" or st == "gift" and t > 66 or st == "rain" or st == "party" or (st == "idle" and t < 40 and G.frame > 60 and not G.fresh)
      or (st == "play" and up > 2) then eyes = "happy" end
-  if game and game.phase == "next" or keeper and keeper.phase == "saved" or bow and bow.phase == "hit" then eyes = "happy" end
-  if bow and (bow.phase == "fly" or bow.phase == "ouch") then eyes = "blink" end
+  if game and game.phase == "next" or keeper and keeper.phase == "saved"
+     or acrobat and (acrobat.phase == "off" or acrobat.phase == "won") then eyes = "happy" end
   local mouth = "smile"
   if game and (game.phase == "eat" or game.phase == "drink") then
     mouth = game.t < 10 and "oh" or game.t % 8 < 4 and "open" or "small"
-  elseif game and game.ill or bow and bow.phase == "ouch" or keeper and keeper.phase == "goal" then mouth = "oh"
+  elseif game and game.ill or keeper and keeper.phase == "goal" then mouth = "oh"
   elseif asleep then mouth = "small"
   elseif st == "eat" then mouth = t < 14 and "oh" or t % 8 < 4 and "open" or "small"
   elseif st == "gift" and t < 66 then mouth = "oh"
@@ -975,9 +979,8 @@ local function drawMochi()
   local worn = st == "party" and 2 or pet.hat  -- a party hat for everyone
   local hat = things.HATS[worn]
   local where = hat and hat[2]
-  -- The place is taken, or it would fall off.
-  if spin or bow and where == "top" then hat, where = nil, nil end
-  if where ~= "top" and not bow then put(A.sprout, x, top + 1) end
+  if spin then hat, where = nil, nil end  -- it would fall off
+  if where ~= "top" then put(A.sprout, x, top + 1) end
   if hat then
     A.showHat(iso, worn)
     local id = A.hat[worn][1]
@@ -991,6 +994,7 @@ local function drawMochi()
   -- Paws: down, raised to play and to eat.
   local py = y - B.h * 0.29
   if st == "play" and up > 2 then py = py - 12 end
+  if acrobat then py = py - 14 end  -- arms out
   if st == "gift" and t > 66 then py = py - 12 end
   local pl, pr = py, py
   if st == "dance" then
@@ -1059,21 +1063,14 @@ local function drawMochi()
     put(A.cloud, x + 62, top - 36 + up)
     put(A.mushroom[w.kind], x + 62, top - 24 + up, false, NEAR, nil, games.TINTS[w.tint])
   end
-  if bow then
-    local dy = bow.phase == "aim" and -max(0, 12 - bow.t) ^ 2 * 1.5 or 0
-    if bow.phase ~= "hit" then put(A.apple, x, top + 4 + dy)
-    elseif bow.t < 40 then
-      put(A.apple, x + bow.t * 2, top + 4 - bow.t * 9 + bow.t * bow.t * 0.35)
+  if acrobat then
+    for i = 1, games.STARS do
+      local won = i <= acrobat.n
+      local new = i == acrobat.n and acrobat.held < 20 and 3 * sin(acrobat.held / 3) or 0
+      body(won and A.star or A.noStar, HOME_X + (i - 3) * 32, 446 - new)
     end
-    local flying = bow.phase == "fly" or bow.phase == "ouch"
-    if flying then put(A.arrowUp, bow.x, bow.y)
-    elseif bow.phase == "aim" then
-      put(A.arrowUp, bow.bow or HOME_X, games.BOW_Y - 32)
-      for i = 1, 4 do put(A.dot, bow.bow or HOME_X, games.BOW_Y - 32 - 12 * i - G.frame % 12) end
-    end
-    put(A.bow, bow.bow or HOME_X, games.BOW_Y)
   end
-  if keeper then put(A.football, keeper.bx or HOME_X, keeper.by or games.SPOT_Y) end
+  if keeper then body(A.football, keeper.bx or HOME_X, keeper.by or games.SPOT_Y) end
   -- What Mochi would like, in a thought.
   if st == "idle" and G.sel <= 5 and t > 60 and not G.hop and not G.sur then
     local low, least = nil, 2
@@ -1214,7 +1211,7 @@ local function scene(hour)
 end
 
 local HELP = {"Feed", "Play ball", "Bath time", "Good night", "Cuddle",
-              "Dance", "Hide and seek", "Dress up", "Paint", "Rain", "Mushrooms", "Bow and apple", "Goalkeeper"}
+              "Dance", "Hide and seek", "Dress up", "Paint", "Rain", "Mushrooms", "Balance", "Goalkeeper"}
 local function status()
   if G.state == "egg" then
     return ({[0] = "An egg! Press Space to keep it warm", "It moved...", "Something is in there",
@@ -1262,7 +1259,7 @@ local function light(hour)
   lights = {}
   if not G.dark then return end
   local function lamp(x, y, r) lights[#lights + 1] = {x = floor(x) + CAMX, y = floor(y) + CAMY, r = floor(r)} end
-  if panel() == FIELD then lamp(HOME_X, games.BOW_Y - 20, 120)
+  if panel() == FIELD then lamp(HOME_X, 432, 120)
   else lamp(A.lanternX, A.lanternY - 32, 58 + 2 * sin(G.frame / 9)) end
   lamp(A.houseX + 19, A.houseY - 20, 26)
   if G.state ~= "hide" then lamp(G.x, GROUND - max(30, HEAD / 2), max(68, A.body and A.body[1].w and A.body[1].w * 1.65 or 0) - 6 * G.sleep) end
@@ -1434,7 +1431,7 @@ local function handle(e)
         if math.abs(x - cx) < 30 then act(i + (G.panel == CHOICE and 0 or 5 * page)) break end
       end
     elseif G.state == "forage" then return
-    elseif games.step[G.state] then games.pick(x < 105 and 1 or x < 195 and 2 or 3)
+    elseif games.step[G.state] then games.click(x)
     elseif G.state ~= "egg" and y >= BUTTON_Y - 26 and y < BUTTON_Y and (page < 2 and x > 268 or page > 0 and x < 32) then
       G.sel = 5 * (page + (x < 32 and -1 or 1)) + 1
     elseif G.state == "egg" or G.state == "play" or G.state == "party" then press()

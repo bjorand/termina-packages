@@ -124,55 +124,68 @@ local function stepForage()
   leave()
 end
 
--- Archery: the bow slides to and fro under Mochi, who has an apple on its
--- head. The arrows have a sucker for a tip: on Mochi's head, it says ouch.
-local APPLES, BOW_Y = 5, 452
-local function shoot()
+-- Balance: Mochi stands on a big ball, and leans more and more to a side; an
+-- arrow key brings it back. A star every few seconds. When it leans too far
+-- it hops off, laughing, and climbs up again: the stars stay.
+local STARS, STAR_FRAMES, TOO_FAR = 5, 90, 0.5
+local BALL_H = 38
+local function climb()
   local g = G.game
-  if g.phase ~= "aim" or g.t < 12 then return end
-  g.x, g.y = g.bow, BOW_Y - 32
-  phase("fly")
-  local dx, w = math.abs(g.x - G.x), A.body[1].w
-  local top = GROUND - HEAD
-  if dx <= 13 then g.what, g.stop = "hit", top - 10
-  elseif dx < w * 0.95 then
-    -- Where the curve of the head is, there.
-    g.what = "ouch"
-    g.stop = top + 8 + HEAD / 2 * (1 - (1 - (dx / w) ^ 2.35) ^ (1 / 2.35))
-  else g.what, g.stop = "far", -50 end
-  hush(3000, 60)
-  beep(55, 60)
+  g.lean, g.v = (random(2) * 2 - 3) * 0.05, 0
+  g.ox, g.oy = 0, -BALL_H
+  phase("up")
 end
-local function stepArchery()
+local function lean(way)
+  local g = G.game
+  if g.phase ~= "up" then return end
+  -- As strong as it takes to come back, and a little over.
+  g.v = way * (0.004 + math.abs(g.lean) * g.pull)
+  hush(1500, 30)
+end
+local function stepBalance()
   local g = G.game
   g.t = g.t + 1
-  if g.phase == "aim" then
-    -- Faster with each apple, slower after each miss.
-    g.p = g.p + max(0.028, 0.04 + 0.006 * g.n - 0.004 * g.misses)
-    g.bow = HOME_X + 62 * sin(g.p)
-  elseif g.phase == "fly" then
-    g.y = max(g.stop, g.y - 20)
-    if g.y <= g.stop then
-      phase(g.what)
-      if g.what == "hit" then
-        g.n = g.n + 1
-        confetti(G.x, g.y)
-        hearts(3)
-        chime(72, 76, 79, g.n >= APPLES and 84 or nil)
-      else
-        g.misses = g.misses + 1
-        if g.what == "ouch" then
-          beep(48, 140)
-          hush(700, 80)
-        end
+  g.pull = max(0.02, 0.026 + 0.002 * g.n - 0.003 * g.falls)
+  if g.phase == "hop" then
+    -- Up on the ball: from the ground beside it, or from the middle.
+    local k = min(1, g.t / 14)
+    g.lean, g.ox, g.oy = 0, g.from * (1 - k), -BALL_H * k - 34 * sin(pi * k)
+    if k >= 1 then climb() end
+  elseif g.phase == "up" then
+    g.v = g.v + g.lean * g.pull * g.pull
+    g.lean = g.lean + g.v
+    g.ox = sin(g.lean) * HEAD * 0.4
+    g.held = g.held + 1
+    if g.held >= STAR_FRAMES then
+      g.held, g.n = 0, g.n + 1
+      hearts(2)
+      beep(72 + 3 * g.n, 150)
+      if g.n >= STARS then
+        g.lean = 0
+        confetti(G.x, GROUND - HEAD - BALL_H)
+        chime(72, 76, 79, 84, 88)
+        phase("won")
       end
+    elseif math.abs(g.lean) > TOO_FAR then
+      g.falls, g.held = g.falls + 1, 0
+      g.side = g.lean > 0 and 1 or -1
+      g.at = g.ox
+      phase("off")
+      chime(76, 72)
     end
-  elseif g.t > 42 then
-    if g.n >= APPLES then
-      confetti(G.x, GROUND - HEAD)
+  elseif g.phase == "off" then
+    local k = min(1, g.t / 12)
+    g.lean = g.side * TOO_FAR * (1 - k)
+    g.from = g.side * (24 + min(26, A.body[1].w * 0.5))
+    g.ox, g.oy = g.at + (g.from - g.at) * k, -BALL_H * (1 - k) - 16 * sin(pi * k)
+    if g.t == 12 then hush(500, 70) end
+    if g.t > 45 then phase("hop") end
+  elseif g.phase == "won" then
+    g.ox, g.oy = 0, -BALL_H - math.abs(12 * sin(g.t / 5))
+    if g.t > 60 then
       done("fun", 2)
-      G.say, G.sayUntil = "What an archer!", G.frame + 100
-    else phase("aim") end
+      G.say, G.sayUntil = "What an acrobat!", G.frame + 100
+    end
   end
   leave()
 end
@@ -255,8 +268,9 @@ function start.forage()
   chime(72, 76, 79)
   newMushrooms()
 end
-function start.archery()
-  G.game, G.lookX, G.x = {n = 0, misses = 0, p = 0, phase = "aim", t = 0}, 0, HOME_X
+function start.balance()
+  G.game, G.lookX, G.x = {n = 0, falls = 0, held = 0, lean = 0, v = 0, from = 0, ox = 0, oy = 0,
+                          pull = 0.026, phase = "hop", t = 0}, 0, HOME_X
   chime(67, 72, 79)
 end
 function start.goal()
@@ -264,19 +278,25 @@ function start.goal()
   chime(67, 67, 72)
 end
 
-local M = {TINTS = TINTS, BOW_Y = BOW_Y, SPOT_Y = SPOT_Y, start = start,
-           step = {forage = stepForage, archery = stepArchery, goal = stepGoal}}
+local M = {TINTS = TINTS, STARS = STARS, STAR_FRAMES = STAR_FRAMES, SPOT_Y = SPOT_Y, start = start,
+           step = {forage = stepForage, balance = stepBalance, goal = stepGoal}}
 
 -- The i-th of three things or places; Space; an arrow key.
 function M.pick(i)
-  if G.state == "forage" then choose(i) elseif G.state == "goal" then roll(i) else shoot() end
+  if G.state == "forage" then choose(i) elseif G.state == "goal" then roll(i)
+  elseif i ~= 2 then lean(i - 2) end
 end
 function M.press()
-  if G.state == "forage" then choose(G.game.pick) elseif G.state == "archery" then shoot() end
+  if G.state == "forage" then choose(G.game.pick) end
+end
+function M.click(x)
+  if G.state == "goal" then roll(x < 105 and 1 or x < 195 and 2 or 3)
+  elseif G.state == "balance" then lean(x < HOME_X and -1 or 1) end
 end
 function M.move(way)
   local g = G.game
   if G.state == "goal" then roll(g.lane + way)
+  elseif G.state == "balance" then lean(way)
   elseif G.state == "forage" then
     repeat g.pick = (g.pick - 1 + way) % 3 + 1 until not g.gone[g.pick]
   end
@@ -292,12 +312,9 @@ function M.status()
       return g.yuck and "Yuck! Try another medicine" or "Sick! Medicine of the same color?"
     end
     return g.cured and "All better!" or "Yummy!   " .. g.n .. "/" .. MUSHROOMS
-  elseif G.state == "archery" then
-    local g = G.game
-    if g.phase == "hit" then return "Bravo!   " .. g.n .. "/" .. APPLES
-    elseif g.phase == "ouch" then return "Ouch!"
-    elseif g.phase == "far" then return "Whoosh! Too far" end
-    return "Space under the apple!   " .. g.n .. "/" .. APPLES
+  elseif G.state == "balance" then
+    local p = G.game.phase
+    return p == "won" and "Bravo!" or p == "off" and "Hee hee! Again!" or "< > Keep the balance!"
   elseif G.state == "goal" then
     local g = G.game
     if g.phase == "saved" then return "Saved!   " .. g.n .. "/" .. SAVES
@@ -313,10 +330,10 @@ function M.led(k)
     if G.game.ill then c, k = {40, 255, 0}, 0.2 + 0.15 * sin(G.frame / 6)
     elseif G.game.phase == "next" then c, k = {255, 170, 40}, 0.5
     else c = {255, 90, 20} end
-  elseif st == "archery" or st == "goal" then
+  elseif st == "balance" or st == "goal" then
     local p = G.game.phase
-    if p == "hit" or p == "saved" then c, k = hue(G.frame / 45), 0.45
-    elseif p == "ouch" or p == "goal" then c, k = {255, 20, 0}, G.game.t < 12 and 0.6 or 0.15
+    if p == "won" or p == "saved" then c, k = hue(G.frame / 45), 0.45
+    elseif p == "goal" then c, k = {255, 20, 0}, G.game.t < 12 and 0.6 or 0.15
     else c = st == "goal" and {40, 255, 40} or {255, 150, 0} end
   end
   return c, k

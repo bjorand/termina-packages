@@ -1,6 +1,7 @@
 -- mochi art: colors, tiles and sprites, drawn at start-up into the video
 -- card's iso store. Round things are shaded blobs (a ramp of colors, dithered)
 -- with a dark outline; faces and small things are pixel art, one letter a dot.
+local things = require "mochi.things"
 local M = {}
 
 -- ---------------------------------------------------------------- colors
@@ -27,7 +28,7 @@ local COLORS = {
   {"blue1", 0x4f8fd0}, {"blue2", 0x7ab8ec}, {"blue3", 0xb8e2ff},
   {"lilac1", 0x9a78d0}, {"lilac2", 0xc4a4f0},
 }
-M.SKY = 9  -- colors of the sky, from the top to the horizon
+M.SKY = 8  -- colors of the sky, from the top to the horizon
 for i = 1, M.SKY do COLORS[#COLORS + 1] = {"sky" .. i, 0} end
 
 M.C, M.BASE = {}, {}
@@ -244,35 +245,35 @@ local function newStore(info, mapBytes)
 
   -- Sets of sprites that take turns in the same room, for things never
   -- shown together: sets[name] is a list of {canvas, ax, ay, w}. Returns
-  -- their ids, and in S.turns what S.show(iso, name) loads.
+  -- their ids, and the function show(iso, name) that loads a set (and,
+  -- without arguments, tells which one is there).
   function S.share(sets)
-    local ids, big = {}, 0
-    S.turns = {}
+    local ids, big, turns, shown = {}, 0, {}, nil
     for name, list in pairs(sets) do
       local t = {n = 0, flags = {}, at = {}}
       for i, e in ipairs(list) do
         local data, flags = pixels(e[1], e[4] or e[1].w)
         t[i], t.at[i], t.flags[i], t.n = data, t.n, flags, t.n + #data
       end
-      S.turns[name], big = t, max(big, t.n)
+      turns[name], big = t, max(big, t.n)
     end
     local base, reg = room(big)
     reg.blobs[#reg.blobs + 1] = string.rep("\0", big)
     for name, list in pairs(sets) do
-      local t = S.turns[name]
+      local t = turns[name]
       ids[name] = {}
       for i, e in ipairs(list) do
         ids[name][i] = entry(e[1], e[2], e[3], e[4] or e[1].w, base + t.at[i], t.flags[i])
       end
-      S.turns[name] = table.concat(t)
+      turns[name] = table.concat(t)
     end
-    function S.show(iso, name)
-      if S.shown ~= name then
-        S.shown = name
-        iso.load(S.turns[name], base)
+    return ids, function(iso, name)
+      if name and shown ~= name then
+        shown = name
+        iso.load(turns[name], base)
       end
+      return shown
     end
-    return ids
   end
 
   function S.load(iso)
@@ -785,8 +786,13 @@ function M.build(info, mapBytes, stage)
   local ring = canvas(58, 52):blob(29, 26, 28.5, 25.5, {C.sel}, {power = 6})
   ring:blob(29, 26, 26, 23, {0}, {power = 6})
   A.ring = add(ring, 28, 2, 29)
-  A.icon = {}
-  for i, rows in ipairs(ICONS) do A.icon[i] = add(drawn(rows), 10, 8) end
+  -- The icons of the two pages take turns; so do the hats.
+  local more, acts, hats, arrow = things.draw(canvas, drawn, C)
+  local needs = {}
+  for i, rows in ipairs(ICONS) do needs[i] = {drawn(rows), 10, 8} end
+  A.icon, A.showIcons = S.share {needs, more}
+  A.hat, A.showHat = S.share(hats)
+  A.arrow = add(arrow, 5, 5)
   A.pips = {}
   for n = 0, 4 do
     local p = canvas(28, 6)
@@ -847,9 +853,9 @@ function M.build(info, mapBytes, stage)
   function A.shape(iso, round)
     local fx, fy = rx + 2 * round, ry + 2 * round
     S.rewind()
-    -- Too round to stretch: it hops as it is (the store has no room either).
-    A.body[3] = round < 2 and stretched or A.body[1]
-    for i, d in ipairs {{0, 0}, {2, -3}, round < 2 and {-2, 4} or nil} do
+    -- Once rounder, it does not stretch (the store has no room either).
+    A.body[3] = round < 1 and stretched or A.body[1]
+    for i, d in ipairs {{0, 0}, {2, -3}, round < 1 and {-2, 4} or nil} do
       local bx, by = fx + d[1], fy + d[2]
       local w, h = 2 * bx + 7, 2 * by + 3
       local c = canvas(w, h)
@@ -906,7 +912,6 @@ function M.build(info, mapBytes, stage)
       eat[#eat + 1] = {c, 10, 16}
     end
   end
-  A.ball = A.icon[2]
 
   -- The tub: its front half hides Mochi's feet.
   local tw = 2 * rx + 26
@@ -924,7 +929,11 @@ function M.build(info, mapBytes, stage)
   tb = tb:outline(C.ink)
   local fo = canvas(24, 13)
   fo:blob(7, 7, 6, 5, puffs) fo:blob(17, 7, 6, 5, puffs) fo:blob(12, 5, 6, 5, puffs)
-  local ids = S.share {eat = eat, bath = {{tb, tw // 2, 31, tw // 2 + 1}, {fo, 12, 10}}}
+  acts.eat, acts.bath = eat, {{tb, tw // 2, 31, tw // 2 + 1}, {fo, 12, 10}}
+  acts.play = {{drawn(ICONS[2]), 10, 8}}
+  local ids
+  ids, A.showAct = S.share(acts)
+  A.ball, A.box, A.lid, A.rainbow = ids.play[1], ids.gift[1], ids.gift[2], ids.rain[1]
   A.tub, A.foam = ids.bath[1], ids.bath[2]
   A.food = {}
   for i = 1, #eat, 3 do A.food[#A.food + 1] = {ids.eat[i], ids.eat[i + 1], ids.eat[i + 2]} end
